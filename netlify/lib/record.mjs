@@ -85,7 +85,7 @@ export function summarise(entries) {
 }
 
 export function recordText(S) {
-  if (!S.legs && !S.pending) return "No graded picks yet. Results appear here once games the bot picked have finished.";
+  if (!S.legs) return `📊 CT Tips record\nNo graded picks yet. Results show here once games the bot picked have finished.${S.pending ? `\n${S.pending} slip(s) waiting for results.` : ""}`;
   const pct = (a, b) => b ? Math.round(a / b * 100) + "%" : "–";
   const lines = [`📊 CT Tips record`, `Picks graded: ${S.legs} · won ${S.won} (${pct(S.won, S.legs)}) · model expected ${pct(S.expected, S.legs)}`,
     `Flat ₦1,000 on every pick at SportyBet odds: ${S.profit >= 0 ? "+" : "−"}₦${Math.round(Math.abs(S.profit) * 1000).toLocaleString("en-GB")}`];
