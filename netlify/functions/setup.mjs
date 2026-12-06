@@ -19,6 +19,15 @@ export default async (req) => {
       body: JSON.stringify({ commands: [{ command: "start", description: "What CT Tips can do" }, { command: "help", description: "Example requests" }] }) });
     return page("✅ Bot connected", `<p><b>@${me.result.username}</b> is now linked to this site.</p><p>Open it in Telegram, tap <b>Start</b>, then try <i>best 10 odds</i>.</p><p><a href="https://t.me/${me.result.username}">Open @${me.result.username}</a></p>`, true);
   } catch (e) {
-    return page("Something went wrong", `<p>${String(e.message || e).replace(/</g, "&lt;")}</p>`);
+    const c = e.cause || {};
+    const why = [e.message, c.code, c.message, c.hostname].filter(Boolean).join(" · ");
+    // second probe: can this server reach the internet at all?
+    let probe = "";
+    for (const u of ["https://api.telegram.org", "https://www.google.com", "https://www.sportybet.com/ng/"]) {
+      try { const r = await fetch(u, { method: "HEAD" }); probe += `<li>${u} → ${r.status}</li>`; }
+      catch (x) { probe += `<li>${u} → failed (${(x.cause && (x.cause.code || x.cause.message)) || x.message})</li>`; }
+    }
+    const tokenShape = /^\d+:[A-Za-z0-9_-]{30,}$/.test(token) ? "looks right" : `looks wrong (length ${token.length}${/\s/.test(token) ? ", has spaces or line breaks" : ""})`;
+    return page("Something went wrong", `<p>${why.replace(/</g, "&lt;")}</p><p>Token format: ${tokenShape}</p><p>Connection test:</p><ul>${probe}</ul>`);
   }
 };
