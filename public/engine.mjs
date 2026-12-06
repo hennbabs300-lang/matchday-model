@@ -20,6 +20,36 @@ export const LEAGUE_WORDS = [
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const norm = s => s.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9.' ]+/g, " ").replace(/\s+/g, " ").trim();
 
+import { makeMatcher } from "./teams.mjs";
+const LDN_D = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" });
+const LDN_T = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false });
+
+// turn SportyBet events into engine fixtures (only teams the model knows)
+function liveFixtures(data, events) {
+  const M = {}; for (const l of data.leagues) M[l.id] = makeMatcher(Object.keys(l.teams));
+  const out = [];
+  for (const e of events) {
+    if (!M[e.lg]) continue;
+    const h = M[e.lg](e.h), a = M[e.lg](e.a); if (!h || !a || h === a) continue;
+    const d = new Date(e.start);
+    const o = e.odds, mk = (o["1"] && o["X"] && o["2"]) ? (() => { const i = [o["1"], o["X"], o["2"]].map(x => 1 / x.odds), t = i[0] + i[1] + i[2]; return i.map(x => x / t * 100); })() : null;
+    out.push({ lg: e.lg, date: LDN_D.format(d), time: LDN_T.format(d), h, a, sh: e.h, sa: e.a, eventId: e.eventId, sb: o, mk });
+  }
+  return out.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
+}
+
+// SportyBet's implied probabilities with the bookie margin removed, per market
+const W_MODEL = 0.4;
+function marketProbs(sb) {
+  const P = {}, inv = k => sb[k] ? 1 / sb[k].odds : null;
+  const norm = keys => { const v = keys.map(inv); if (v.some(x => x == null)) return; const t = v.reduce((a, b) => a + b, 0); keys.forEach((k, i) => P[k] = v[i] / t); };
+  norm(["1", "X", "2"]);
+  if (P["1"] != null) { P["1X"] = P["1"] + P["X"]; P["X2"] = P["X"] + P["2"]; P["12"] = P["1"] + P["2"]; P["DNB1"] = P["1"] / (P["1"] + P["2"]); P["DNB2"] = P["2"] / (P["1"] + P["2"]); }
+  for (const L of ["0.5", "1.5", "2.5", "3.5", "4.5"]) norm(["O" + L, "U" + L]);
+  norm(["BTTSY", "BTTSN"]);
+  return P;
+}
+
 // ---------- model ----------
 function grid(l, h, a) {
   const [ah, dh] = l.teams[h], [aa, da] = l.teams[a];
@@ -54,10 +84,13 @@ function selections(f, m) {
   return { list: out, H, D, A, bt };
 }
 
-export function prepare(data) {
+export function prepare(data, events = null) {
   const LG = {}; for (const l of data.leagues) LG[l.id] = l;
-  const fx = data.fixtures.map((f, i) => {
+  const live = !!(events && events.length);
+  const fixtures = live ? liveFixtures(data, events) : data.fixtures;
+  const fx = fixtures.map((f, i) => {
     const m = grid(LG[f.lg], f.h, f.a), s = selections(f, m);
+    const MKT = live ? marketProbs(f.sb) : {};
     // bookie agreement for result markets
     for (const x of s.list) {
       x.q = x.p - 0.02; x.ok = true;
@@ -67,10 +100,19 @@ export function prepare(data) {
         x.bk = b; if (Math.abs(x.p - b) > 0.08) x.ok = false; x.q = (x.p + b) / 2 + 0.02;
       }
       if (x.key == "12") x.q -= 0.06;
+      if (live) {
+        x.sb = f.sb[x.key] || null; x.bo = x.sb ? x.sb.odds : null;
+        const pm = MKT[x.key];
+        if (pm != null) {                       // blend model with SportyBet's own (margin-free) price
+          x.pModel = x.p; x.pm = pm; x.p = W_MODEL * x.p + (1 - W_MODEL) * pm; x.o = 1 / x.p; x.ok = true;
+          x.q = x.p - 0.02 - (x.key == "12" ? 0.06 : 0);
+        }
+        if (x.sb) { x.v = x.p * x.bo; x.q += 0.6 * (x.v - 1); }
+      }
     }
     return { i, f, m, ...s, lg: LG[f.lg] };
   });
-  return { data, LG, fx };
+  return { data, LG, fx, live };
 }
 
 // ---------- parsing ----------
@@ -111,6 +153,9 @@ export function parse(text, today, now = "00:00") {
   if (/\bweekend\b/.test(t)) for (let k = 0; k < 7; k++) { const z = new Date(d0); z.setDate(z.getDate() + k); if ([0, 6].includes(z.getDay())) ds.push(iso(k)); }
   DAYS.forEach((name, wd) => { if (new RegExp(`\\b${name}|\\b${name.slice(0, 3)}\\b`).test(t)) for (let k = 0; k < 7; k++) { const z = new Date(d0); z.setDate(z.getDate() + k); if (z.getDay() == wd) { ds.push(iso(k)); break; } } });
   if (ds.length) q.days = [...new Set(ds)];
+  // booking code: "check code ABC123" or just "ABC123"
+  const cm = text.match(/\b(?:code|booking|check|load)\b[^A-Za-z0-9]*([A-Za-z0-9]{5,8})\b/i) || text.trim().match(/^([A-Za-z0-9]{5,8})$/);
+  if (cm && /\d/.test(cm[1]) && /[A-Za-z]/.test(cm[1])) { q.kind = "code"; q.code = cm[1].toUpperCase(); return q; }
   // kinds without a target
   const vs = text.match(/(?:check|analy[sz]e|predict|what about)?\s*([A-Za-z' .-]{3,}?)\s+(?:v|vs|versus|against)\.?\s+([A-Za-z' .-]{3,})/i);
   if (!q.target && vs) { q.kind = "check"; q.team = [vs[1].replace(/^(check|analy[sz]e|predict|what about)\s+/i, "").trim(), vs[2].trim()]; return q; }
@@ -140,6 +185,7 @@ export function buildSlip(E, q) {
   const cands = [];
   for (const F of P) for (const x of F.list) {
     if (!x.ok || !allowed(x, q)) continue;
+    if (E.live) { if (!x.sb || x.p < 0.45 || x.bo < 1.15 || x.v < 0.93) continue; cands.push({ F, x: { ...x, o: x.bo } }); continue; }
     if (x.p < 0.45 || x.o < 1.2) continue;
     cands.push({ F, x });
   }
@@ -174,13 +220,14 @@ export function buildSlip(E, q) {
   }
   if (!best) return { error: `Couldn't reach ${T} odds from these games. Try more games ("12 games"), more days, or more markets.` };
   best.sel.sort((a, b) => (a.F.f.date + (a.F.f.time || "")).localeCompare(b.F.f.date + (b.F.f.time || "")));
-  return { legs: best.sel.map(c => ({ f: c.F.f, x: c.x })), odds: best.prod, p: 1 / best.prod };
+  const pAll = best.sel.reduce((t, c) => t * c.x.p, 1);
+  return { legs: best.sel.map(c => ({ f: c.F.f, x: c.x })), odds: best.prod, p: E.live ? pAll : 1 / best.prod };
 }
 
 export function topPicks(E, q) {
   const P = pool(E, q), out = [];
   for (const F of P) {
-    const c = F.list.filter(x => x.ok && allowed(x, q) && x.o >= 1.25 && x.p >= 0.5).sort((a, b) => b.q - a.q)[0];
+    const c = F.list.filter(x => x.ok && allowed(x, q) && x.p >= 0.5 && (E.live ? (x.sb && x.bo >= 1.2 && x.v >= 0.95) : x.o >= 1.25)).sort((a, b) => b.q - a.q)[0];
     if (c) out.push({ f: F.f, x: c });
   }
   return out.sort((a, b) => b.x.q - a.x.q).slice(0, q.n || 8);
@@ -225,16 +272,43 @@ export function reply(E, text, today, now) {
     if (best) lines.push("", `Best pick: ${best.label} · ${pc(best.p)} · fair ${fo(best.o)}`);
     return { text: lines.join("\n"), q, match: F };
   }
+  if (q.kind == "code") return { text: "", q };
   if (q.kind == "picks") {
     const P = topPicks(E, q);
     if (!P.length) return { text: "No strong picks for that filter. Try another day or league.", q };
-    return { text: [`Top ${P.length} picks:`, ...P.map((c, n) => `${n + 1}. ${c.f.h} v ${c.f.a} (${when(c.f)})\n   ${c.x.label} · ${pc(c.x.p)} · fair ${fo(c.x.o)}`)].join("\n"), q, picks: P };
+    const price = x => E.live ? `SportyBet ${fo(x.bo)} (fair ${fo(x.o)})` : `fair ${fo(x.o)}`;
+    return { text: [`Top ${P.length} picks:`, ...P.map((c, n) => `${n + 1}. ${c.f.h} v ${c.f.a} (${when(c.f)})\n   ${c.x.label} · ${pc(c.x.p)} · ${price(c.x)}`)].join("\n"), q, picks: P };
   }
   const S = buildSlip(E, q);
   if (S.error) return { text: S.error, q };
   const one = Math.round(1 / S.p);
-  const head = `🎯 ${fo(S.odds)} odds · ${S.legs.length} game${S.legs.length > 1 ? "s" : ""} · lands about 1 in ${one} (${pc(S.p)})`;
+  const head = `🎯 ${fo(S.odds)} ${E.live ? "SportyBet " : ""}odds · ${S.legs.length} game${S.legs.length > 1 ? "s" : ""} · lands about 1 in ${one} (${pc(S.p)})`;
   const body = S.legs.map((l, n) => `${n + 1}. ${l.f.h} v ${l.f.a} (${when(l.f)})\n   ${l.x.label} @ ${fo(l.x.o)} · ${pc(l.x.p)}`);
   const warn = S.odds >= 30 ? `\n⚠️ Big odds = long shot. Stake only what you'd happily lose.` : "";
-  return { text: [head, ...body, "", `Fair odds from the model. SportyBet will usually pay a little less.${warn}`].join("\n"), q, slip: S };
+  const foot = E.live ? `Odds are SportyBet's live prices. % blends the model with SportyBet's own prices.${warn}` : `Fair odds from the model. SportyBet will usually pay a little less.${warn}`;
+  return { text: [head, ...body, "", foot].join("\n"), q, slip: S };
+}
+
+// rate a loaded SportyBet booking code against the model
+export function rateCode(E, loaded) {
+  const byId = {}; for (const F of E.fx) if (F.f.eventId) byId[F.f.eventId] = F;
+  const lines = [`📋 Code ${loaded.code} · ${loaded.legs.length} selection${loaded.legs.length == 1 ? "" : "s"}`];
+  let odds = 1, p = 1, rated = 0, bad = 0;
+  loaded.legs.forEach((l, n) => {
+    odds *= l.odds || 1;
+    const F = byId[l.eventId];
+    const x = F && l.key ? F.list.find(s => s.key == l.key) : null;
+    const pick = `${l.market}${l.specifier ? " " + l.specifier.replace("total=", "") : ""}: ${l.outcome} @ ${fo(l.odds)}`;
+    let verdict;
+    if (/ended|live|started/i.test(l.status || "") && !/not start/i.test(l.status || "")) verdict = `(${l.status})`;
+    else if (!x) verdict = l.lg ? "not rated (market the model doesn't cover)" : "not rated (league not covered)";
+    else { rated++; p *= x.p; const v = x.p * l.odds;
+      verdict = v >= 1.03 ? `✅ value · model ${pc(x.p)}, fair ${fo(x.o)}` : v >= 0.93 ? `➖ fair · model ${pc(x.p)}, fair ${fo(x.o)}` : `❌ avoid · model ${pc(x.p)}, fair ${fo(x.o)}`;
+      if (v < 0.93) bad++; }
+    lines.push(`${n + 1}. ${l.h} v ${l.a}\n   ${pick}\n   ${verdict}`);
+  });
+  lines.push("", `Total ${fo(odds)} odds.` + (rated == loaded.legs.length && rated ? ` Model chance it lands: ${pc(p)} (about 1 in ${Math.round(1 / p)}).` : ` ${rated} of ${loaded.legs.length} legs rated.`));
+  if (bad) lines.push(`${bad} leg${bad > 1 ? "s are" : " is"} priced worse than the model thinks. Consider swapping ${bad > 1 ? "them" : "it"} out.`);
+  if (loaded.unavailable) lines.push(`${loaded.unavailable} selection(s) in this code are no longer available.`);
+  return lines.join("\n");
 }

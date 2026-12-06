@@ -58,8 +58,8 @@ button{font:inherit;color:inherit}
 </style>
 <section class="ask" aria-labelledby="askh"><div class="wrap">
   <h2 id="askh">Ask the model</h2>
-  <form class="af" id="af"><input id="aq" autocomplete="off" placeholder="e.g. best 100 odds, safest 5 odds today" aria-label="Your request"><button>Go</button></form>
-  <div class="sugg" id="sg"><button>best 100 odds</button><button>safest 5 odds today</button><button>10 odds goals only</button><button>over 2.5 picks</button><button>top 10 picks</button><button>check Tottenham v Arsenal</button></div>
+  <form class="af" id="af"><input id="aq" autocomplete="off" placeholder="e.g. best 100 odds, or paste a SportyBet code" aria-label="Your request"><button>Go</button></form>
+  <div class="sugg" id="sg"><button>best 100 odds</button><button>safest 5 odds today</button><button>10 odds goals only</button><button>over 2.5 picks</button><button>top 10 picks</button><button>check Tottenham v Arsenal</button><button>check code TC5DB9</button></div>
   <div class="ans" id="ans" aria-live="polite"></div>
 </div></section>
 <script type="module">
@@ -67,7 +67,11 @@ import {prepare,reply} from "./engine.mjs";
 const $=id=>document.getElementById(id);let E=null;
 const ready=fetch("data.json").then(r=>r.json()).then(d=>{E=prepare(d)});
 const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-async function ask(t){t=t.trim();if(!t)return;await ready;const now=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date());const r=reply(E,t,today,now);
+async function ask(t){t=t.trim();if(!t)return;
+  let r=null;const busy=document.createElement("div");busy.className="an";busy.textContent="Thinking…";$("ans").prepend(busy);
+  try{const res=await fetch("/api/ask?q="+encodeURIComponent(t));if(res.ok){const j=await res.json();if(j.text)r={text:j.text}}}catch(e){}
+  busy.remove();
+  if(!r){await ready;const now=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date());r=reply(E,t,today,now);if(!r.text)r={text:"Booking codes can only be checked on the live site."}}
   const el=document.createElement("div");el.className="an";
   const qq=document.createElement("div");qq.className="qq";qq.textContent="You: "+t;
   const pre=document.createElement("pre");pre.textContent=r.text;
