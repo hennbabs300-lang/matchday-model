@@ -76,3 +76,7 @@ export async function bookCode(selections) {
   const d = await call("/orders/share", { method: "POST", body: JSON.stringify(body) });
   return d.shareCode;
 }
+
+export async function loadRaw(code) {
+  return call(`/orders/share/${encodeURIComponent(code)}?_t=${Date.now()}`);
+}

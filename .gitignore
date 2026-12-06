@@ -1,5 +1,5 @@
-node_modules/
-.netlify/
-__pycache__/
 *.pyc
 .env
+.netlify/
+__pycache__/
+node_modules/

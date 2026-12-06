@@ -33,7 +33,7 @@ function liveFixtures(data, events) {
     const h = M[e.lg](e.h), a = M[e.lg](e.a); if (!h || !a || h === a) continue;
     const d = new Date(e.start);
     const o = e.odds, mk = (o["1"] && o["X"] && o["2"]) ? (() => { const i = [o["1"], o["X"], o["2"]].map(x => 1 / x.odds), t = i[0] + i[1] + i[2]; return i.map(x => x / t * 100); })() : null;
-    out.push({ lg: e.lg, date: LDN_D.format(d), time: LDN_T.format(d), h, a, sh: e.h, sa: e.a, eventId: e.eventId, sb: o, mk });
+    out.push({ lg: e.lg, date: LDN_D.format(d), time: LDN_T.format(d), start: e.start, h, a, sh: e.h, sa: e.a, eventId: e.eventId, sb: o, mk });
   }
   return out.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
 }
@@ -251,6 +251,8 @@ export const HELP = `I build slips and picks from the Matchday Model. Try:
 • "over 2.5 picks this weekend"
 • "top 10 picks Serie A"
 • "check Arsenal v Spurs"
+• Paste a SportyBet code to rate it
+• "record" to see how the picks have done
 Prices are the model's fair odds. SportyBet will usually show a bit less.`;
 
 export function reply(E, text, today, now) {

@@ -1,5 +1,6 @@
 import { prepare, reply, rateCode } from "../../public/engine.mjs";
 import { upcoming, loadCode, bookCode } from "./sporty.mjs";
+import { logEntry, gradeAll, summarise, recordText } from "./record.mjs";
 
 let data = null, dataAt = 0, events = null, eventsAt = 0, liveError = null;
 
@@ -26,8 +27,13 @@ async function load(req) {
 
 // one entry point for the website and Telegram
 export async function answer(req, text) {
+  if (/^\s*\/?(record|stats|results|track ?record|scorecard)\b/i.test(text)) {
+    try { return { text: recordText(summarise(await gradeAll())), live: true }; }
+    catch (e) { return { text: "Couldn't load the record right now.", live: false }; }
+  }
   const E = await load(req);
   const r = reply(E, String(text).slice(0, 300), todayLondon(), nowLondon());
+  const legOf = (f, x) => ({ eventId: f.eventId, key: x.key, label: x.label, h: f.h, a: f.a, lg: f.lg, odds: x.bo ?? x.o, p: x.p, start: f.start });
   if (r.q.kind === "code") {
     try { return { text: rateCode(E, await loadCode(r.q.code)), live: E.live }; }
     catch (e) { return { text: `Couldn't load code ${r.q.code} from SportyBet (${e.message}). Check the code and try again.`, live: E.live }; }
@@ -37,7 +43,12 @@ export async function answer(req, text) {
     try {
       const code = await bookCode(r.slip.legs.map(l => ({ eventId: l.f.eventId, ...l.x.sb })));
       text2 += `\n\n📋 SportyBet booking code: ${code}\nLoad it on SportyBet → Betslip → Booking Code. Check the odds before you stake.`;
+      await logEntry("slip", code, text, r.slip.legs.map(l => legOf(l.f, l.x)), r.slip.odds, r.slip.p).catch(() => {});
     } catch (e) { text2 += `\n\n(Couldn't create a SportyBet code right now: ${e.message})`; }
+  }
+  if (r.picks && E.live && r.picks.every(c => c.x.sb)) {
+    try { const code = await bookCode(r.picks.map(c => ({ eventId: c.f.eventId, ...c.x.sb })));
+      await logEntry("picks", code, text, r.picks.map(c => legOf(c.f, c.x)), null, null); } catch (e) {}
   }
   if (!E.live) text2 += `\n\n(SportyBet odds unavailable right now, so these are model prices only${liveError ? `: ${liveError}` : ""}.)`;
   return { text: text2, live: E.live };
