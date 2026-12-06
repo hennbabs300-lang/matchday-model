@@ -9,6 +9,13 @@ export default async (req) => {
   if (!secret) return page("Secret missing", "<p>Add a key called <b>TELEGRAM_SECRET</b> in Netlify (Manage → Keys and secrets), redeploy, then open this page again.</p>");
   if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) return page("Secret has odd characters", "<p>TELEGRAM_SECRET can only use letters, numbers, _ and -. Change it, redeploy, and open this page again.</p>");
   const api = m => `https://api.telegram.org/bot${token}/${m}`;
+  if (new URL(req.url).searchParams.has("check")) {
+    try {
+      const w = (await (await fetch(api("getWebhookInfo"))).json()).result || {};
+      const err = w.last_error_message ? `<p style="color:#d71920"><b>Last error from Telegram:</b> ${String(w.last_error_message).replace(/</g, "&lt;")}<br>at ${new Date((w.last_error_date || 0) * 1000).toLocaleString("en-GB")}</p>` : "<p>No delivery errors reported.</p>";
+      return page("Bot status", `<p>Webhook: ${String(w.url || "not set").replace(/</g, "&lt;")}</p><p>Messages waiting to be delivered: <b>${w.pending_update_count ?? "?"}</b></p>${err}`, !w.last_error_message);
+    } catch (e) { return page("Couldn't check", `<p>${String(e.message).replace(/</g, "&lt;")}</p>`); }
+  }
   try {
     const me = await (await fetch(api("getMe"))).json();
     if (!me.ok) return page("Token not accepted", "<p>Telegram rejected the token. Copy it again from @BotFather → /mybots → your bot → API Token, update TELEGRAM_BOT_TOKEN, redeploy, and try again.</p>");
