@@ -22,9 +22,11 @@ CFG = dict(half_life=180, levels=True, ridge=2.0)
 
 OF = os.environ.get("MATCHDAY_DATA", "/home/claude/data/football.json")
 SITE = os.environ.get("MATCHDAY_SITE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public"))
-TODAY = date(2026, 12, 6)
-START = date(2026, 12, 6)
-WINDOW_END = date(2026, 12, 9)
+from zoneinfo import ZoneInfo
+from datetime import datetime
+TODAY = date.fromisoformat(os.environ["MATCHDAY_TODAY"]) if os.environ.get("MATCHDAY_TODAY") else datetime.now(ZoneInfo("Europe/London")).date()
+START = TODAY
+WINDOW_END = TODAY + timedelta(days=10)
 
 EPL_NICE = {"ARS": "Arsenal", "AVL": "Aston Villa", "BOU": "Bournemouth", "BRE": "Brentford", "BRI": "Brighton",
             "CFC": "Chelsea", "COV": "Coventry", "CRY": "Crystal Palace", "EVE": "Everton", "FUL": "Fulham",
@@ -69,11 +71,23 @@ def fd_matches(code):
 
 
 def dedupe(rows):
+    """one row per (season, home, away): the same game can arrive from several sources with dates a day apart"""
     seen, out = set(), []
     for r in sorted(rows):
-        if r[:3] not in seen:
-            seen.add(r[:3]); out.append(r)
+        k = (r[0].year if r[0].month >= 7 else r[0].year - 1, r[1], r[2])
+        if k not in seen:
+            seen.add(k); out.append(r)
     return out
+
+
+def sb_results():
+    p = f"{HERE}/sb_results.csv"
+    return list(csv.DictReader(open(p))) if os.path.exists(p) else []
+
+
+def sb_fixtures():
+    p = f"{HERE}/sb_fixtures.json"
+    return json.load(open(p)) if os.path.exists(p) else None
 
 
 def backtest(rows, cur_teams, start=date(2026, 10, 9)):
@@ -126,7 +140,32 @@ def h2h_for(rows, h, a, disp, n=6):
     return [[d.isoformat(), disp.get(x, x), disp.get(y, y), hg, ag] for d, x, y, hg, ag, *_ in games][::-1]
 
 
+SB_RESULTS = sb_results()
+SB_FIX = sb_fixtures()
+
+
+def update_record():
+    """grade the picks the site was showing against results we now have; keep the last 7 days"""
+    import record as REC
+    prev_p = f"{SITE}/data.json"
+    if not os.path.exists(prev_p) or not SB_RESULTS: return
+    prev = json.load(open(prev_p))
+    R = {(r["lg"], r["home"], r["away"]): (int(r["hg"]), int(r["ag"])) for r in SB_RESULTS}
+    new = REC.grade(prev, R)
+    old = json.load(open(f"{HERE}/record.json")) if os.path.exists(f"{HERE}/record.json") else []
+    keyf = lambda r: (r["lg"], r["h"], r["a"], r["date"])
+    merged = {keyf(r): r for r in old}
+    for r in new: merged[keyf(r)] = r
+    rows = sorted(merged.values(), key=lambda r: r["date"])
+    if rows:
+        last = rows[-1]["date"]; cut = (date.fromisoformat(last) - timedelta(days=6)).isoformat()
+        rows = [r for r in rows if r["date"] >= cut]
+    json.dump(rows, open(f"{HERE}/record.json", "w"), separators=(",", ":"))
+    print("record:", len(rows), "graded matches")
+
+
 def main():
+    update_record()
     fixtimes = list(csv.DictReader(open(f"{HERE}/fd/fixtures_times.csv")))
     leagues, fixtures = [], []
     for files, tabs in GROUPS:
@@ -137,6 +176,13 @@ def main():
         for tab, name, cur, code in tabs:
             if code:
                 r, inv = fd_matches(code); rows += r; disp.update(inv)
+        if any(t[0] == "EPL" for t in tabs):
+            disp.update({CODE2OF[c]: n for c, n in EPL_NICE.items()})
+        back_all = {v: k for k, v in disp.items()}
+        for r in SB_RESULTS:
+            if r["lg"] in [t[0] for t in tabs]:
+                rows.append((date.fromisoformat(r["date"]), back_all.get(r["home"], r["home"]), back_all.get(r["away"], r["away"]),
+                             int(r["hg"]), int(r["ag"]), 2 if r["lg"] == "CH" else 1))
         if any(t[0] == "EPL" for t in tabs):
             for r in csv.DictReader(open(f"{HERE}/recent_results.csv")):
                 rows.append((date.fromisoformat(r["date"]), CODE2OF[r["home"]], CODE2OF[r["away"]], int(r["hg"]), int(r["ag"]), 1))
@@ -152,7 +198,11 @@ def main():
                              round(float(model["dfn"][model["teams"][t]]), 4)] for t in cur_teams}
             fx = []
             listed = [f for f in fixtimes if f["lg"] == tab]
-            if listed:
+            if SB_FIX is not None:
+                for f in SB_FIX:
+                    if f["lg"] == tab and START.isoformat() <= f["date"] <= WINDOW_END.isoformat() and f["h"] in teams and f["a"] in teams:
+                        fx.append((f["date"], f["time"], f["h"], f["a"], f["mk"]))
+            elif listed:
                 for f in listed:
                     fx.append((f["date"], f["time"], f["home"], f["away"], [float(f["mh"]), float(f["md"]), float(f["ma"])]))
             else:

@@ -168,7 +168,9 @@ export function parse(text, today, now = "00:00") {
 
 // ---------- filtering ----------
 function pool(E, q) {
-  return E.fx.filter(F => (F.f.date > q.today || (F.f.date == q.today && (!F.f.time || F.f.time > q.now))) && (!q.days || q.days.includes(F.f.date)) && (!q.leagues || q.leagues.includes(F.f.lg)) && !q.exclude.includes(F.f.lg));
+  // no day named: prefer the next 3 days; the slip builder widens this if it can't reach the target
+  const soon = !q.days && !q.wide ? (() => { const d = new Date(q.today + "T12:00:00"); d.setDate(d.getDate() + 2); return d.toISOString().slice(0, 10); })() : null;
+  return E.fx.filter(F => (!soon || F.f.date <= soon) && (F.f.date > q.today || (F.f.date == q.today && (!F.f.time || F.f.time > q.now))) && (!q.days || q.days.includes(F.f.date)) && (!q.leagues || q.leagues.includes(F.f.lg)) && !q.exclude.includes(F.f.lg));
 }
 function allowed(x, q) {
   if (/^[OU](0|4)\.5$/.test(x.key) && !(q.keys || []).includes(x.key)) return false;
@@ -218,6 +220,7 @@ export function buildSlip(E, q) {
     if (!best || score > best.score) best = { sel: [...sel], prod, score };
     if (q.legs) break;
   }
+  if (!best && !q.days && !q.wide) return buildSlip(E, { ...q, wide: true });
   if (!best) return { error: `Couldn't reach ${T} odds from these games. Try more games ("12 games"), more days, or more markets.` };
   best.sel.sort((a, b) => (a.F.f.date + (a.F.f.time || "")).localeCompare(b.F.f.date + (b.F.f.time || "")));
   const pAll = best.sel.reduce((t, c) => t * c.x.p, 1);
@@ -225,7 +228,8 @@ export function buildSlip(E, q) {
 }
 
 export function topPicks(E, q) {
-  const P = pool(E, q), out = [];
+  let P = pool(E, q); if (P.length < 6 && !q.days) P = pool(E, { ...q, wide: true });
+  const out = [];
   for (const F of P) {
     const c = F.list.filter(x => x.ok && allowed(x, q) && x.p >= 0.5 && (E.live ? (x.sb && x.bo >= 1.2 && x.v >= 0.95) : x.o >= 1.25)).sort((a, b) => b.q - a.q)[0];
     if (c) out.push({ f: F.f, x: c });

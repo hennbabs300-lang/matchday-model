@@ -1,0 +1,21 @@
+# Matchday Model / CT Tips — notes for Claude
+
+Owner: Eniola (hennbabs300-lang). Site: https://matchday-model.netlify.app · Telegram bot: @CT_Tips_bot.
+
+## How data flows
+- `.github/workflows/daily-update.yml` runs daily (and on demand): `node scripts/update.mjs` pulls finished results and
+  upcoming fixtures for 8 leagues from SportyBet (unofficial endpoints, see `netlify/lib/sporty.mjs`), then
+  `python model/build.py` refits the model (model/model2.py) and writes `public/data.json`. Netlify redeploys on push.
+- History: openfootball (cloned in the workflow) + `model/fd/*.csv` (football-data, Oct–Dec 2026) + `model/sb_results.csv`.
+- Team names: SportyBet → site names via `public/teams.mjs` (ALIAS). update.mjs prints UNMATCHED names; add them there.
+- Live bot: `netlify/functions/{ask,telegram}.mjs` → `netlify/lib/shared.mjs`. Live odds cached 10 min in Netlify Blobs.
+  Probabilities blend model 40% / SportyBet margin-free 60% (`W_MODEL` in public/engine.mjs).
+- Scorecard: every slip/picks reply is booked as a SportyBet code and logged (Blobs store "picks"); graded on view at /api/record.
+
+## Model
+Dixon-Coles Poisson, time-decay half-life 180d, per-(season, division) goal level, ridge 2.0. Chosen by backtest
+(model/exp.py): 1X2 log loss 0.992, O2.5 log loss 0.682 on 615 games Oct–Dec 2026. Re-run exp.py before changing it.
+
+## Rules
+- Be honest about odds: always show the chance a slip lands. No "sure" wins.
+- SportyBet rate-limits bursts: fetch leagues sequentially with pauses.
