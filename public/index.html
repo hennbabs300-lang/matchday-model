@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Matchday Model</title>
+<link rel="icon" href="favicon.svg">
+<meta name="description" content="Football predictions: picks, goals, correct scores and reasons.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday tipsheet for mates: short, confident, honest
+   IDEA a printed tipster's sheet: red masthead, one line per match, picks in bold
+   PICTURE the sheet itself: best bets strip on top, then match-by-match picks
+   COLOUR white paper, black ink, one strong red #d71920
+   TYPE Archivo 800 + Inter
+   LAYOUT masthead + filters; best bets list; matches in two columns on desktop, one on phone */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#141414,#f2f2f2);--mute:light-dark(#6b6b6b,#a3a3a3);--line:light-dark(#ececec,#2a2a2a);--soft:light-dark(#fff3f3,#2a1516);--red:#d71920;--redink:light-dark(#b3141a,#ff5c61)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.ar{font-family:Archivo,Inter,system-ui,sans-serif;letter-spacing:-.015em}
+button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.mast{background:var(--red);color:#fff;padding:20px 0 16px}
+.mast .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:4px 20px}
+.mast h1{margin:0;font-size:clamp(32px,5vw,46px);line-height:1;font-weight:800}
+.mast p{margin:0;font-size:14px;color:#ffe1e2}
+.filt{border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:10px 0;scrollbar-width:none}
+.chips+.chips{padding-top:0}
+.chips button{flex:none;min-height:36px;padding:0 13px;border-radius:18px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:14px;font-weight:600;white-space:nowrap}
+.chips button:hover{border-color:var(--red)}
+.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header class="mast"><div class="wrap"><h1>Matchday Model</h1><p id="upd">Loading predictions…</p></div></header>
+<style>
+.ask{background:var(--bg);border-bottom:1px solid var(--line);padding:16px 0 14px}
+.ask h2{margin:0 0 8px;font-size:22px;font-weight:800}
+.af{display:flex;gap:8px}
+.af input{flex:1;min-height:48px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);padding:0 14px;font:16px Inter,sans-serif}
+.af input:focus{border-color:var(--red);outline:none}
+.af button{min-height:48px;padding:0 18px;border-radius:10px;border:0;background:var(--red);color:#fff;font-weight:700;cursor:pointer}
+.sugg{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;scrollbar-width:none}
+.sugg button{flex:none;min-height:34px;padding:0 12px;border-radius:17px;border:1px dashed var(--red);background:transparent;color:var(--redink);font-size:13.5px;font-weight:600;cursor:pointer;white-space:nowrap}
+.ans{margin-top:10px;display:grid;gap:10px}
+.an{border:1px solid var(--line);border-left:4px solid var(--red);border-radius:10px;padding:10px 12px 8px;background:var(--soft)}
+.an .qq{font-size:13px;color:var(--mute);margin-bottom:4px}
+.an pre{margin:0;white-space:pre-wrap;font:14.5px/1.5 Inter,sans-serif;color:var(--ink)}
+.an .cp{margin-top:6px;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:13.5px;font-weight:600}
+</style>
+<section class="ask" aria-labelledby="askh"><div class="wrap">
+  <h2 id="askh">Ask the model</h2>
+  <form class="af" id="af"><input id="aq" autocomplete="off" placeholder="e.g. best 100 odds, safest 5 odds today" aria-label="Your request"><button>Go</button></form>
+  <div class="sugg" id="sg"><button>best 100 odds</button><button>safest 5 odds today</button><button>10 odds goals only</button><button>over 2.5 picks</button><button>top 10 picks</button><button>check Tottenham v Arsenal</button></div>
+  <div class="ans" id="ans" aria-live="polite"></div>
+</div></section>
+<script type="module">
+import {prepare,reply} from "./engine.mjs";
+const $=id=>document.getElementById(id);let E=null;
+const ready=fetch("data.json").then(r=>r.json()).then(d=>{E=prepare(d)});
+const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/London",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+async function ask(t){t=t.trim();if(!t)return;await ready;const now=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/London",hour:"2-digit",minute:"2-digit",hour12:false}).format(new Date());const r=reply(E,t,today,now);
+  const el=document.createElement("div");el.className="an";
+  const qq=document.createElement("div");qq.className="qq";qq.textContent="You: "+t;
+  const pre=document.createElement("pre");pre.textContent=r.text;
+  const b=document.createElement("button");b.className="cp";b.type="button";b.textContent="Copy";
+  b.onclick=()=>{try{navigator.clipboard.writeText(r.text).then(()=>{b.textContent="Copied ✓"},()=>{b.textContent="Select the text to copy"})}catch(e){b.textContent="Select the text to copy"}};
+  el.append(qq,pre,b);$("ans").prepend(el);while($("ans").children.length>3)$("ans").lastChild.remove();}
+$("af").addEventListener("submit",e=>{e.preventDefault();ask($("aq").value);$("aq").value=""});
+$("sg").addEventListener("click",e=>{const b=e.target.closest("button");if(b)ask(b.textContent)});
+</script>
+
+<nav class="filt" aria-label="Filters"><div class="wrap">
+  <div class="chips" id="days"></div>
+  <div class="chips" id="lgs"></div>
+</div></nav>
+
+<style>
+.best{padding-top:22px;padding-bottom:8px}
+.best h2{margin:0 0 2px;font-size:26px;font-weight:800}
+.best .sub{margin:0 0 12px;color:var(--mute);font-size:14px}
+.bl{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}
+.bl li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.bl .n{font-family:Archivo,sans-serif;font-weight:800;color:var(--red);font-size:18px}
+.bl .t{font-size:13px;color:var(--mute);line-height:1.3}
+.bl .t b{display:block;color:var(--ink);font-size:15px;font-weight:600}
+.bl .p{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bl .p b{display:block;font-family:Archivo,sans-serif;font-size:19px;color:var(--redink)}
+.bl .p span{font-size:12.5px;color:var(--mute)}
+@media(max-width:760px){.bl{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="wrap best" aria-labelledby="bh">
+  <h2 id="bh">Best bets</h2>
+  <p class="sub" id="bsub">The strongest picks in your filter, where the model is confident and the bookies don't disagree.</p>
+  <ol class="bl" id="bl"></ol>
+</section>
+
+<style>
+.rec{padding-top:6px;padding-bottom:6px}
+.rec h2{margin:18px 0 2px;font-size:26px;font-weight:800}
+.rec .sub{margin:0 0 12px;color:var(--mute);font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.stats div{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stats b{display:block;font-family:Archivo,sans-serif;font-size:26px;line-height:1.1;font-variant-numeric:tabular-nums}
+.stats span{font-size:13px;color:var(--mute)}
+.stats em{font-style:normal;font-size:13px;color:var(--redink);font-weight:600;margin-left:4px}
+.rec details{border:1px solid var(--line);border-radius:10px;padding:0 12px}
+.rec summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;font-size:15px}
+.rl{list-style:none;margin:0;padding:0 0 8px}
+.rl li{padding:9px 0;border-top:1px solid var(--line);font-size:14px}
+.rl .mt{font-weight:600}
+.rl .mt b{font-family:Archivo,sans-serif;color:var(--redink);padding:0 4px}
+.rl .ps{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--mute);margin-top:2px}
+.ok{color:#15803d;font-weight:700}.no{color:var(--redink);font-weight:700}
+@media(max-width:640px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="wrap rec" id="recs" aria-labelledby="rh" hidden>
+  <h2 id="rh">Last round</h2>
+  <p class="sub" id="rsub"></p>
+  <div class="stats" id="rst"></div>
+  <details><summary>See every pick, graded</summary><ul class="rl" id="rl"></ul></details>
+</section>
+
+<style>
+.day{font-size:22px;font-weight:800;margin:28px 0 4px;padding-bottom:6px;border-bottom:3px solid var(--red)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px}
+.m{padding:14px 0 16px;border-bottom:1px solid var(--line)}
+.meta{font-size:13px;color:var(--mute);display:flex;gap:8px;flex-wrap:wrap}
+.meta b{color:var(--ink);font-weight:600}
+.tm{font-family:Archivo,sans-serif;font-weight:700;font-size:19px;line-height:1.25;margin:2px 0 8px}
+.tm small{font-family:Inter,sans-serif;font-weight:500;font-size:12.5px;color:var(--mute)}
+.tm .v{color:var(--mute);font-weight:500;padding:0 4px}
+.pk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.pk div{background:var(--soft);border-radius:8px;padding:7px 9px;line-height:1.25}
+.pk span{display:block;font-size:11.5px;color:var(--mute);font-weight:600}
+.pk b{display:block;font-size:15px;font-weight:600;margin:1px 0}
+.pk em{font-style:normal;font-size:12.5px;color:var(--redink);font-weight:600;font-variant-numeric:tabular-nums}
+.pk .main{background:var(--red);color:#fff}.pk .main span,.pk .main em{color:#ffe1e2}
+.cs{font-size:13.5px;color:var(--mute);margin:0 0 6px}
+.cs b{color:var(--ink);font-weight:600}
+.why{margin:0;font-size:14px;line-height:1.5}
+.lvl{display:inline-block;font-size:11px;font-weight:700;padding:0 6px;border-radius:9px;border:1px solid currentColor;margin-left:4px;vertical-align:1px}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:420px){.pk{grid-template-columns:repeat(2,minmax(0,1fr))}.pk .main{grid-column:1/-1}}
+.foot{border-top:1px solid var(--line);margin-top:30px;padding:22px 0 40px;font-size:13.5px;color:var(--mute)}
+.foot p{margin:0 0 8px;max-width:72ch}
+</style>
+<main class="wrap" id="list" aria-label="Predictions"></main>
+<footer class="wrap foot">
+  <p><b style="color:var(--ink)">How to read it.</b> The % is the model's chance. "Fair" is what those odds should be: if your bookie pays more, it's a better bet. Strong = 70%+, Good = 58–70%, Lean = under 58%.</p>
+  <p id="bt">The model rates every team's attack and defence from about 6,000 matches across 8 leagues, with recent games counting more.</p>
+  <p>It doesn't know about injuries, suspensions or line-ups. For fun with the crew; only stake what you're fine losing.</p>
+</footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const pc=p=>Math.round(p*100)+"%";
+const fo=o=>o>=10?o.toFixed(1):o.toFixed(2);
+const ord=n=>n+(n%100>=11&&n%100<=13?"th":["th","st","nd","rd"][n%10]||"th");
+const fact=n=>{let f=1;for(let i=2;i<=n;i++)f*=i;return f};
+const pois=(k,l)=>Math.exp(-l)*l**k/fact(k);
+const dP=s=>{const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d)};
+const dayLong=s=>dP(s).toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"short"});
+const dayShort=s=>dP(s).toLocaleDateString("en-GB",{weekday:"short",day:"numeric"});
+const lvl=p=>p>=.7?"Strong":p>=.58?"Good":"Lean";
+let D=null,LG={},PR=[];const st={day:"all",lg:"all"};
+
+function model(l,h,a){
+  const [ah,dh]=l.teams[h],[aa,da]=l.teams[a];
+  const lh=Math.exp(l.home+ah-da),la=Math.exp(aa-dh),r=l.rho,N=10,g=[];let s=0;
+  for(let x=0;x<=N;x++){g[x]=[];for(let y=0;y<=N;y++){let p=pois(x,lh)*pois(y,la);
+    if(x==0&&y==0)p*=1-lh*la*r;else if(x==0&&y==1)p*=1+lh*r;else if(x==1&&y==0)p*=1+la*r;else if(x==1&&y==1)p*=1-r;
+    g[x][y]=p;s+=p}}
+  for(let x=0;x<=N;x++)for(let y=0;y<=N;y++)g[x][y]/=s;
+  return {lh,la,g};
+}
+const sum=(g,fn)=>{let t=0;for(let x=0;x<=10;x++)for(let y=0;y<=10;y++)if(fn(x,y))t+=g[x][y];return t};
+const fres=r=>r[3]>r[4]?"W":r[3]==r[4]?"D":"L";
+const fstr=fm=>fm.slice(0,5).map(fres).reverse().join("");
+const fpts=fm=>fm.slice(0,5).reduce((t,r)=>t+(r[3]>r[4]?3:r[3]==r[4]?1:0),0);
+const gpg=fm=>{const g=fm.slice(0,5);return g.length?g.reduce((t,r)=>t+r[3]+r[4],0)/g.length:0};
+const posOf=(lg,t)=>LG[lg].table.findIndex(r=>r[0]===t)+1;
+
+function analyse(f,i){
+  const l=LG[f.lg],m=model(l,f.h,f.a),g=m.g;
+  const H=sum(g,(x,y)=>x>y),Dr=sum(g,(x,y)=>x==y),A=1-H-Dr;
+  const fav=H>=A?"h":"a",fn=fav=="h"?f.h:f.a,dn=fav=="h"?f.a:f.h,pf=fav=="h"?H:A;
+  const win=(x,y)=>fav=="h"?x>y:y>x,mar=(x,y)=>fav=="h"?x-y:y-x;
+  const pick=(label,p)=>({label,p,o:1/p});
+  // main prediction
+  let main;
+  if(pf>=.5)main=pick(`${fn} to win`,pf);
+  else if(Dr>=.3&&Math.abs(H-A)<.1)main=pick("Draw",Dr);
+  else main=pick(`${fn} or draw`,pf+Dr);
+  // goals
+  const G=[["Over 1.5 goals",sum(g,(x,y)=>x+y>=2)],["Over 2.5 goals",sum(g,(x,y)=>x+y>=3)],["Under 2.5 goals",sum(g,(x,y)=>x+y<=2)],["Under 3.5 goals",sum(g,(x,y)=>x+y<=3)],["Both teams score",sum(g,(x,y)=>x>0&&y>0)],["Not both teams score",sum(g,(x,y)=>!(x>0&&y>0))],[`${fn} over 1.5 goals`,sum(g,(x,y)=>(fav=="h"?x:y)>=2)]];
+  const gScore=([n,p])=>p-(1/p<1.3?.12:0)-(n.startsWith("Under 3.5")||n.startsWith("Over 1.5")?.04:0);
+  const gb=G.slice().sort((a,b)=>gScore(b)-gScore(a))[0],goals=pick(gb[0],gb[1]);
+  // also good
+  const C=[[`${fn} -1.5 handicap`,sum(g,(x,y)=>mar(x,y)>=2)],[`${fn} win & over 1.5`,sum(g,(x,y)=>win(x,y)&&x+y>=2)],[`${fn} win & BTTS`,sum(g,(x,y)=>win(x,y)&&x>0&&y>0)],[`${fn} draw no bet`,pf/(1-Dr)],[`${fn} win to nil`,sum(g,(x,y)=>win(x,y)&&(fav=="h"?y:x)==0)],[`${fn} or draw`,pf+Dr],["Over 2.5 goals",sum(g,(x,y)=>x+y>=3)],["Under 3.5 goals",sum(g,(x,y)=>x+y<=3)]]
+    .filter(([n,p])=>n!==main.label&&n!==goals.label&&1/p>=1.35&&p>=.45);
+  const cb=C.sort((a,b)=>b[1]-a[1])[0],also=cb?pick(cb[0],cb[1]):pick(`${fn} or draw`,pf+Dr);
+  // correct scores
+  const cs=[];for(let x=0;x<=6;x++)for(let y=0;y<=6;y++)cs.push([x,y,g[x][y]]);cs.sort((a,b)=>b[2]-a[2]);
+  // bookies
+  let agree=null,bp=null;
+  if(f.mk){bp=(fav=="h"?f.mk[0]:f.mk[2])/100;agree=Math.abs(bp-pf)<.08}
+  // reason
+  const ph=posOf(f.lg,f.h),pa=posOf(f.lg,f.a),fh=fpts(f.fh),fa=fpts(f.fa);
+  const why=[];
+  why.push(`Expected goals ${m.lh.toFixed(1)}–${m.la.toFixed(1)}.`);
+  why.push(`${f.h} are ${ord(ph)} (form ${fstr(f.fh)}), ${f.a} ${ord(pa)} (form ${fstr(f.fa)}).`);
+  if(Math.abs(fh-fa)>=5)why.push(`${fh>fa?f.h:f.a} are in much better form.`);
+  const avg=(gpg(f.fh)+gpg(f.fa))/2;
+  if(/Over|Both teams score|over/.test(goals.label)&&avg>=2.8)why.push(`Their recent games average ${avg.toFixed(1)} goals.`);
+  else if(/Under|Not both/.test(goals.label)&&avg<=2.4)why.push(`Their recent games average only ${avg.toFixed(1)} goals.`);
+  if(f.h2h.length>=3){let w=0,d=0,lo=0;for(const r of f.h2h){const hs=r[1]==f.h?r[3]:r[4],as=r[1]==f.h?r[4]:r[3];hs>as?w++:hs==as?d++:lo++}
+    why.push(`Head to head: ${f.h} ${w}W ${d}D ${lo}L in the last ${f.h2h.length}.`)}
+  if(agree===true)why.push(`Bookies agree (${pc(bp)} for ${fn}).`);
+  else if(agree===false)why.push(`Careful: bookies give ${fn} ${pc(bp)}, the model ${pc(pf)}. They may know about team news.`);
+  return {i,f,m,main,goals,also,cs:cs.slice(0,3),agree,why:why.join(" ")};
+}
+
+function chips(){
+  const days=[...new Set(D.fixtures.map(f=>f.date))];
+  $("days").innerHTML=[["all","All days"],...days.map(d=>[d,dayShort(d)])].map(([v,t])=>`<button data-v="${v}" aria-pressed="${st.day==v}">${esc(t)}</button>`).join("");
+  $("lgs").innerHTML=[["all","All leagues"],...D.leagues.map(l=>[l.id,l.name])].map(([v,t])=>`<button data-v="${v}" aria-pressed="${st.lg==v}">${esc(t)}</button>`).join("");
+}
+const vis=()=>PR.filter(P=>(st.day=="all"||P.f.date==st.day)&&(st.lg=="all"||P.f.lg==st.lg));
+
+function best(){
+  const c=[];
+  for(const P of vis())for(const s of [P.main,P.goals,P.also]){
+    if(s.o<1.3||s.p<.6)continue;
+    if(P.agree===false&&s===P.main)continue;
+    c.push({P,s,score:s.p+(P.agree?.04:0)});
+  }
+  c.sort((a,b)=>b.score-a.score);
+  const seen=new Set(),kind={},out=[];
+  for(const x of c){const k=x.s.label.replace(/^.* (to win|or draw|draw no bet|-1.5 handicap|win & .*)$/,"$1");
+    if(seen.has(x.P.i)||(kind[k]||0)>=2)continue;seen.add(x.P.i);kind[k]=(kind[k]||0)+1;out.push(x);if(out.length>=8)break}
+  $("bl").innerHTML=out.length?out.map((x,n)=>`<li><span class="n">${n+1}</span><div class="t"><b>${esc(x.s.label)}</b>${esc(x.P.f.h)} v ${esc(x.P.f.a)} · ${esc(dayShort(x.P.f.date))} ${esc(x.P.f.time||"")}</div><div class="p"><b>${pc(x.s.p)}</b><span>fair ${fo(x.s.o)}</span></div></li>`).join(""):`<li style="display:block;color:var(--mute)">No strong picks in this filter.</li>`;
+}
+const box=(cls,t,s)=>`<div class="${cls}"><span>${t}</span><b>${esc(s.label)}</b><em>${pc(s.p)} · fair ${fo(s.o)}</em></div>`;
+function list(){
+  const v=vis();let html="",cur="",open=false;
+  for(const P of v){
+    if(P.f.date!==cur){if(open)html+=`</div>`;cur=P.f.date;html+=`<h2 class="day">${esc(dayLong(cur))}</h2><div class="grid">`;open=true}
+    const f=P.f;
+    html+=`<article class="m"><div class="meta"><b>${esc(f.time||"Time TBC")}</b><span>${esc(LG[f.lg].name)}</span></div>
+      <div class="tm">${esc(f.h)} <small>${ord(posOf(f.lg,f.h))}</small><span class="v">vs</span>${esc(f.a)} <small>${ord(posOf(f.lg,f.a))}</small></div>
+      <div class="pk">${box("main",`Prediction · ${lvl(P.main.p)}`,P.main)}${box("",`Goals`,P.goals)}${box("",`Also good`,P.also)}</div>
+      <p class="cs">Correct score: ${P.cs.map(([x,y,p])=>`<b>${x}–${y}</b> ${pc(p)}`).join(" · ")}</p>
+      <p class="why">${esc(P.why)}</p></article>`;
+  }
+  if(open)html+=`</div>`;
+  $("list").innerHTML=html||`<p style="color:var(--mute);padding:20px 0">No matches for this filter.</p>`;
+}
+
+function record(){
+  const R=D.record||[];if(!R.length)return;
+  $("recs").hidden=false;
+  const c={},n={};for(const r of R){for(const [k,,,h] of r.p){if(h===null)continue;n[k]=(n[k]||0)+1;c[k]=(c[k]||0)+(h?1:0)}n.cs=(n.cs||0)+1;c.cs=(c.cs||0)+(r.cs[2]?1:0)}
+  const days=[...new Set(R.map(r=>r.date))].map(dayShort).join(", ");
+  const bk=R.filter(r=>"bk" in r),bw=bk.filter(r=>r.bk).length;
+  $("rh").textContent=`Last round: ${days}`;
+  $("rsub").textContent=`${R.length} matches graded.`+(bk.length?` For comparison, the bookies' favourite won ${bw} of ${bk.length}${bw/bk.length<.45?", an upset-heavy round":""}.`:"");
+  const box=(lab,k)=>n[k]?`<div><b>${c[k]}/${n[k]}<em>${Math.round(c[k]/n[k]*100)}%</em></b><span>${lab}</span></div>`:"";
+  $("rst").innerHTML=box("Predictions","Prediction")+box("Goals picks","Goals")+box("Also good","Also good")+box("Correct score","cs");
+  const mark=h=>h===null?`<span>push</span>`:h?`<span class="ok">✓</span>`:`<span class="no">✗</span>`;
+  $("rl").innerHTML=R.map(r=>`<li><div class="mt">${esc(r.h)}<b>${r.s[0]}–${r.s[1]}</b>${esc(r.a)}</div><div class="ps">${r.p.map(([k,l,p,h])=>`<span>${mark(h)} ${esc(l)} (${pc(p)})</span>`).join("")}<span>${mark(r.cs[2])} Score ${r.cs[0]}–${r.cs[1]}</span></div></li>`).join("");
+}
+function render(){chips();best();list()}
+
+$("days").addEventListener("click",e=>{const b=e.target.closest("button");if(b){st.day=b.dataset.v;render()}});
+$("lgs").addEventListener("click",e=>{const b=e.target.closest("button");if(b){st.lg=b.dataset.v;render()}});
+
+fetch("data.json").then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  D=d;for(const l of D.leagues)LG[l.id]=l;
+  PR=D.fixtures.map(analyse);
+  $("upd").textContent=`${D.fixtures.length} matches · 8 leagues · updated ${dP(D.updated).toLocaleDateString("en-GB",{day:"numeric",month:"short"})}`;
+  let n=0,h=0;for(const l of D.leagues){n+=l.bt.n;h+=l.bt.n*l.bt.acc}
+  $("bt").textContent=`The model rates every team's attack and defence from about 6,000 matches across 8 leagues. On ${n} games this season it hadn't seen, it called the right result ${Math.round(h/n*100)}% of the time.`;
+  record();render();
+}).catch(()=>{$("upd").textContent="Couldn't load predictions. Refresh to try again."});
+}
+</script>
+</body>
+</html>
