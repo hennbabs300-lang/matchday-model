@@ -5,7 +5,7 @@ from scipy.stats import poisson
 
 def grid(l, h, a):
     ah, dh = l['teams'][h]; aa, da = l['teams'][a]
-    lh = math.exp(l['home'] + ah - da); la = math.exp(aa - dh); r = l['rho']
+    L0 = l.get('lev', 0); lh = math.exp(L0 + l['home'] + ah - da); la = math.exp(L0 + aa - dh); r = l['rho']
     g = np.outer(poisson.pmf(range(11), lh), poisson.pmf(range(11), la))
     g[0, 0] *= 1 - lh * la * r; g[0, 1] *= 1 + lh * r; g[1, 0] *= 1 + la * r; g[1, 1] *= 1 - r
     return g / g.sum()

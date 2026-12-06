@@ -53,7 +53,7 @@ function marketProbs(sb) {
 // ---------- model ----------
 function grid(l, h, a) {
   const [ah, dh] = l.teams[h], [aa, da] = l.teams[a];
-  const lh = Math.exp(l.home + ah - da), la = Math.exp(aa - dh), r = l.rho, N = 10, g = [];
+  const L0 = l.lev || 0, lh = Math.exp(L0 + l.home + ah - da), la = Math.exp(L0 + aa - dh), r = l.rho, N = 10, g = [];
   let s = 0;
   for (let x = 0; x <= N; x++) { g[x] = []; for (let y = 0; y <= N; y++) {
     let p = pois(x, lh) * pois(y, la);

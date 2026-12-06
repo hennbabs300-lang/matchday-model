@@ -14,8 +14,14 @@ import importlib.util
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("p", os.path.join(HERE, "predict.py"))
 P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
+sys.path.insert(0, HERE)
+import model2 as M2
+DIV = {"en.1": 1, "en.2": 2, "es.1": 1, "es.2": 2, "it.1": 1, "it.2": 2, "de.1": 1, "de.2": 2, "fr.1": 1, "fr.2": 2, "nl.1": 1, "pt.1": 1}
+FDDIV = {"E1": 2, "SP1": 1, "I1": 1, "D1": 1, "F1": 1, "N1": 1, "P1": 1}
+CFG = dict(half_life=180, levels=True, ridge=2.0)
 
-OF = "/home/claude/data/football.json"
+OF = os.environ.get("MATCHDAY_DATA", "/home/claude/data/football.json")
+SITE = os.environ.get("MATCHDAY_SITE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "public"))
 TODAY = date(2026, 12, 6)
 START = date(2026, 12, 6)
 WINDOW_END = date(2026, 12, 9)
@@ -49,7 +55,7 @@ def of_matches(path):
         s = m.get("score")
         ft = s.get("ft") if isinstance(s, dict) else s
         if ft:
-            out.append((date.fromisoformat(m["date"]), m["team1"], m["team2"], ft[0], ft[1]))
+            out.append((date.fromisoformat(m["date"]), m["team1"], m["team2"], ft[0], ft[1], DIV[path.split("/")[1]]))
     return out
 
 
@@ -58,7 +64,7 @@ def fd_matches(code):
     out = []
     for d, h, a, hg, ag in csv.reader(open(f"{HERE}/fd/{code}.csv")):
         dd, mm, yy = d.split("/")
-        out.append((date(int(yy), int(mm), int(dd)), mp[h], mp[a], int(hg), int(ag)))
+        out.append((date(int(yy), int(mm), int(dd)), mp[h], mp[a], int(hg), int(ag), FDDIV[code]))
     return out, {v: k for k, v in mp.items()}
 
 
@@ -78,9 +84,10 @@ def backtest(rows, cur_teams, start=date(2026, 10, 9)):
         nxt = wk + timedelta(days=7)
         batch = [m for m in test if wk <= m[0] < nxt]
         if batch:
-            model = P.fit([m for m in rows if m[0] < wk], wk)
+            model = M2.fit([m for m in rows if m[0] < wk], wk, **CFG)
             for m in batch:
-                p = P.predict(model, m[1], m[2])
+                if m[1] not in model["teams"] or m[2] not in model["teams"]: continue
+                H, D, A, *_ = M2.probs(model, m[1], m[2], m[5]); p = {"H": H, "D": D, "A": A}
                 r = "H" if m[3] > m[4] else "D" if m[3] == m[4] else "A"
                 hits += max("HDA", key=lambda k: p[k]) == r
                 ll += -math.log(p[r])
@@ -91,7 +98,7 @@ def backtest(rows, cur_teams, start=date(2026, 10, 9)):
 
 def table_for(rows, cur_teams, disp):
     st = {t: [0, 0, 0, 0, 0, 0] for t in cur_teams}   # P W D L GF GA
-    for d, h, a, hg, ag in rows:
+    for d, h, a, hg, ag, *_ in rows:
         if d < date(2026, 7, 1) or h not in st or a not in st:
             continue
         for t, gf, ga in ((h, hg, ag), (a, ag, hg)):
@@ -107,7 +114,7 @@ def table_for(rows, cur_teams, disp):
 def form_for(rows, team, disp, n=6):
     games = [r for r in rows if team in (r[1], r[2])][-n:]
     out = []
-    for d, h, a, hg, ag in games:
+    for d, h, a, hg, ag, *_ in games:
         home = h == team
         out.append([d.isoformat(), disp.get(a if home else h, a if home else h), "H" if home else "A",
                     hg if home else ag, ag if home else hg])
@@ -116,7 +123,7 @@ def form_for(rows, team, disp, n=6):
 
 def h2h_for(rows, h, a, disp, n=6):
     games = [r for r in rows if {r[1], r[2]} == {h, a}][-n:]
-    return [[d.isoformat(), disp.get(x, x), disp.get(y, y), hg, ag] for d, x, y, hg, ag in games][::-1]
+    return [[d.isoformat(), disp.get(x, x), disp.get(y, y), hg, ag] for d, x, y, hg, ag, *_ in games][::-1]
 
 
 def main():
@@ -132,10 +139,10 @@ def main():
                 r, inv = fd_matches(code); rows += r; disp.update(inv)
         if any(t[0] == "EPL" for t in tabs):
             for r in csv.DictReader(open(f"{HERE}/recent_results.csv")):
-                rows.append((date.fromisoformat(r["date"]), CODE2OF[r["home"]], CODE2OF[r["away"]], int(r["hg"]), int(r["ag"])))
+                rows.append((date.fromisoformat(r["date"]), CODE2OF[r["home"]], CODE2OF[r["away"]], int(r["hg"]), int(r["ag"]), 1))
             disp.update({CODE2OF[c]: n for c, n in EPL_NICE.items()})
         rows = dedupe(rows)
-        model = P.fit(rows, TODAY)
+        model = M2.fit(rows, TODAY, **CFG)
         for tab, name, cur, code in tabs:
             sched = json.load(open(f"{OF}/2026-27/{cur}.json"))["matches"]
             cur_teams = sorted({m["team1"] for m in sched})
@@ -162,15 +169,16 @@ def main():
                                  "fh": form_for(rows, back[h], disp), "fa": form_for(rows, back[a], disp),
                                  "h2h": h2h_for(rows, back[h], back[a], disp)})
             bt = backtest(rows, set(cur_teams))
-            leagues.append({"id": tab, "name": name, "home": round(float(model["home"]), 4),
+            div = 2 if tab == "CH" else 1
+            leagues.append({"id": tab, "name": name, "home": round(float(model["home"]), 4), "lev": round(float(model["lev"].get(div, 0.0)), 4),
                             "rho": round(float(model["rho"]), 4), "teams": teams,
                             "table": table_for(rows, set(cur_teams), disp), "bt": bt})
             print(f"{name:15} teams={len(teams):2} fixtures={len(fx):2} backtest n={bt['n']} acc={bt['acc']:.0%}")
     fixtures.sort(key=lambda f: (f["date"], f["time"] or "99", f["lg"]))
-    os.makedirs(f"{HERE}/site", exist_ok=True)
-    rec = json.load(open(f"{HERE}/site/record.json")) if os.path.exists(f"{HERE}/site/record.json") else []
+    os.makedirs(SITE, exist_ok=True)
+    rec = json.load(open(f"{HERE}/record.json")) if os.path.exists(f"{HERE}/record.json") else []
     json.dump({"updated": TODAY.isoformat(), "leagues": leagues, "fixtures": fixtures, "record": rec},
-              open(f"{HERE}/site/data.json", "w"), separators=(",", ":"), ensure_ascii=False)
+              open(f"{SITE}/data.json", "w"), separators=(",", ":"), ensure_ascii=False)
     print("fixtures total", len(fixtures))
 
 
