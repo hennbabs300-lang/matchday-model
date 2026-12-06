@@ -104,7 +104,9 @@ export function prepare(data, events = null) {
         x.sb = f.sb[x.key] || null; x.bo = x.sb ? x.sb.odds : null;
         const pm = MKT[x.key];
         if (pm != null) {                       // blend model with SportyBet's own (margin-free) price
-          x.pModel = x.p; x.pm = pm; x.p = W_MODEL * x.p + (1 - W_MODEL) * pm; x.o = 1 / x.p; x.ok = true;
+          // backtest: the model's 80%+ unders landed ~71%, so trust the market more on those
+          const w = /^U/.test(x.key) && x.p >= 0.78 ? W_MODEL / 2 : W_MODEL;
+          x.pModel = x.p; x.pm = pm; x.p = w * x.p + (1 - w) * pm; x.o = 1 / x.p; x.ok = true;
           x.q = x.p - 0.02 - (x.key == "12" ? 0.06 : 0);
         }
         if (x.sb) { x.v = x.p * x.bo; x.q += 0.6 * (x.v - 1); }
@@ -136,6 +138,10 @@ export function parse(text, today, now = "00:00") {
   if (/\b(wins?|winners?|1x2|straight)\b/.test(t)) G.add("1x2");
   if (/\bdraws?\b/.test(t) && !/\bdraw no bet\b/.test(t) && !/\bor draw\b/.test(t)) K.add("X");
   if (G.size) q.groups = [...G]; if (K.size) q.keys = [...K];
+  if (/\b(no|without|not|exclude|skip) unders?\b/.test(t)) q.noUnder = true;
+  if (/\b(no|without|not|exclude|skip) overs?\b/.test(t)) q.noOver = true;
+  if (/\bovers? only\b|\bonly overs?\b/.test(t)) { q.groups = ["goals", "team", "btts"]; q.noUnder = true; }
+  if (/\bunders? only\b|\bonly unders?\b/.test(t)) { q.groups = ["goals"]; q.noOver = true; }
   // leagues
   const inc = [];
   for (const [id, words] of LEAGUE_WORDS) for (const w of words) {
@@ -173,6 +179,8 @@ function pool(E, q) {
   return E.fx.filter(F => (!soon || F.f.date <= soon) && (F.f.date > q.today || (F.f.date == q.today && (!F.f.time || F.f.time > q.now))) && (!q.days || q.days.includes(F.f.date)) && (!q.leagues || q.leagues.includes(F.f.lg)) && !q.exclude.includes(F.f.lg));
 }
 function allowed(x, q) {
+  if (q.noUnder && (/^U/.test(x.key) || x.key == "BTTSN")) return false;
+  if (q.noOver && (/^O/.test(x.key) || x.key == "BTTSY" || x.grp == "team")) return false;
   if (/^[OU](0|4)\.5$/.test(x.key) && !(q.keys || []).includes(x.key)) return false;
   if (q.keys && q.keys.includes(x.key)) return true;
   if (q.keys && !q.groups) return false;
@@ -251,6 +259,7 @@ export const HELP = `I build slips and picks from the Matchday Model. Try:
 • "best 100 odds"
 • "safest 5 odds today"
 • "10 odds goals only, no Championship"
+• "10 odds no unders" / "overs only"
 • "3 odds Premier League tomorrow"
 • "over 2.5 picks this weekend"
 • "top 10 picks Serie A"

@@ -9,7 +9,8 @@ Owner: Eniola (hennbabs300-lang). Site: https://matchday-model.netlify.app · Te
 - History: openfootball (cloned in the workflow) + `model/fd/*.csv` (football-data, Oct–Dec 2026) + `model/sb_results.csv`.
 - Team names: SportyBet → site names via `public/teams.mjs` (ALIAS). update.mjs prints UNMATCHED names; add them there.
 - Live bot: `netlify/functions/{ask,telegram}.mjs` → `netlify/lib/shared.mjs`. Live odds cached 10 min in Netlify Blobs.
-  Probabilities blend model 40% / SportyBet margin-free 60% (`W_MODEL` in public/engine.mjs).
+  Probabilities blend model 40% / SportyBet margin-free 60% (`W_MODEL` in public/engine.mjs); for model unders ≥78% the
+  model weight is halved (backtest: model 80%+ unders landed ~71%). Overall unders are slightly UNDER-predicted (U3.5 62.9% vs 64.7%).
 - Scorecard: every slip/picks reply is booked as a SportyBet code and logged (Blobs store "picks"); graded on view at /api/record.
 
 ## Model
