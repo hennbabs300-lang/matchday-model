@@ -3,13 +3,7 @@
 //   load:   GET  /api/ng/orders/share/CODE
 //   book:   POST /api/ng/orders/share  {selections:[{eventId, marketId, specifier, outcomeId}]}
 const BASE = "https://www.sportybet.com/api/ng";
-const HEADERS = {
-  "accept": "application/json, text/plain, */*",
-  "content-type": "application/json",
-  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
-  "referer": "https://www.sportybet.com/ng/sport/football",
-  "origin": "https://www.sportybet.com",
-};
+const HEADERS = { "accept": "application/json", "content-type": "application/json" };
 // Sportradar tournament ids → our league ids
 export const TOURNAMENTS = { "17": "EPL", "18": "CH", "8": "ESP", "23": "ITA", "35": "GER", "34": "FRA", "37": "NED", "238": "POR" };
 
@@ -17,7 +11,7 @@ async function call(path, opts = {}) {
   const r = await fetch(BASE + path, { ...opts, headers: HEADERS });
   const text = await r.text();
   let j; try { j = JSON.parse(text); } catch { throw new Error(`SportyBet answered ${r.status} (not JSON)`); }
-  if (j.bizCode !== 10000) throw new Error(`SportyBet: ${j.message || j.bizCode}`);
+  if (j.bizCode !== 10000) throw new Error(`SportyBet: ${j.innerMsg || j.message || j.bizCode}`);
   return j.data;
 }
 
@@ -46,15 +40,26 @@ function parseEvent(e, lg) {
   return { eventId: e.eventId, lg, h: e.homeTeamName, a: e.awayTeamName, start: e.estimateStartTime, odds };
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// fetch league by league (SportyBet rate-limits bursts); retry once on rate limit
 export async function upcoming() {
-  const out = [];
-  await Promise.all(Object.entries(TOURNAMENTS).map(async ([t, lg]) => {
+  const out = []; const errors = [];
+  for (const [t, lg] of Object.entries(TOURNAMENTS)) {
     const q = `?sportId=sr%3Asport%3A1&marketId=1%2C18%2C10%2C29%2C11&pageSize=100&pageNum=1&tournamentId=sr%3Atournament%3A${t}&_t=${Date.now()}`;
-    try {
-      const d = await call("/factsCenter/pcUpcomingEvents" + q);
-      for (const T of d.tournaments || []) for (const e of T.events || []) if (e.status === 0) out.push(parseEvent(e, lg));
-    } catch (err) { /* one league failing shouldn't sink the rest */ }
-  }));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const d = await call("/factsCenter/pcUpcomingEvents" + q);
+        for (const T of d.tournaments || []) for (const e of T.events || []) if (e.status === 0) out.push(parseEvent(e, lg));
+        break;
+      } catch (err) {
+        if (attempt === 0 && /rate limit/i.test(err.message)) { await sleep(2500); continue; }
+        errors.push(`${lg}: ${err.message}`); break;
+      }
+    }
+    await sleep(350);
+  }
+  if (!out.length && errors.length) throw new Error(errors[0]);
   return out;
 }
 

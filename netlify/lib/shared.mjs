@@ -1,6 +1,7 @@
 import { prepare, reply, rateCode } from "../../public/engine.mjs";
 import { upcoming, loadCode, bookCode } from "./sporty.mjs";
 import { logEntry, gradeAll, summarise, recordText } from "./record.mjs";
+import { getStore } from "@netlify/blobs";
 
 let data = null, dataAt = 0, events = null, eventsAt = 0, liveError = null;
 
@@ -18,9 +19,15 @@ async function load(req) {
     if (!r.ok) throw new Error("data.json not reachable");
     data = await r.json(); dataAt = Date.now();
   }
-  if (!events || Date.now() - eventsAt > 5 * 60 * 1000) {
-    try { events = await upcoming(); eventsAt = Date.now(); liveError = events.length ? null : "no events"; }
-    catch (e) { liveError = String(e.message || e); events = events || []; }
+  if (!events || Date.now() - eventsAt > 10 * 60 * 1000) {
+    // shared cache across all function instances (Netlify Blobs), refreshed every 10 minutes
+    const cache = getStore("cache");
+    const c = await cache.get("events", { type: "json" }).catch(() => null);
+    if (c && Date.now() - c.at < 10 * 60 * 1000 && c.events.length) { events = c.events; eventsAt = c.at; liveError = null; }
+    else {
+      try { const ev = await upcoming(); if (ev.length) { events = ev; eventsAt = Date.now(); liveError = null; await cache.setJSON("events", { at: eventsAt, events }).catch(() => {}); } else liveError = "no events"; }
+      catch (e) { liveError = String(e.message || e); if (c && c.events.length) { events = c.events; eventsAt = Date.now(); } else events = events || []; }
+    }
   }
   return prepare(data, events);
 }
