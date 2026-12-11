@@ -11,6 +11,10 @@ Owner: Eniola (hennbabs300-lang). Site: https://matchday-model.netlify.app · Te
 - Live bot: `netlify/functions/{ask,telegram}.mjs` → `netlify/lib/shared.mjs`. Live odds cached 10 min in Netlify Blobs.
   Probabilities blend model 40% / SportyBet margin-free 60% (`W_MODEL` in public/engine.mjs); for model unders ≥78% the
   model weight is halved (backtest: model 80%+ unders landed ~71%). Overall unders are slightly UNDER-predicted (U3.5 62.9% vs 64.7%).
+- "shortlist" = the owner's 10-step process (engine.mjs `shortlist`): weekend Fri–Mon fixtures → best pick per game
+  (p ≥ 60%, odds ≥ 1.2) → factor scores 0–100 weighted form 30 / home-away 20 / H2H 15 / table 15 / goals 15 /
+  availability 5 (rest days only; no injury feed) → keep ≥55, top 40 → drop poor SportyBet value → top 20.
+  Data for it: `fh`/`fa` last 10, `h2h` last 8, per-league `st` (home/away splits, BTTS/over rates) from build.py.
 - Scorecard: every slip/picks reply is booked as a SportyBet code and logged (Blobs store "picks"); graded on view at /api/record.
 
 ## Model

@@ -125,7 +125,22 @@ def table_for(rows, cur_teams, disp):
     return out
 
 
-def form_for(rows, team, disp, n=6):
+def stats_for(rows, cur_teams, disp):
+    """season home/away splits + goal patterns: [hP,hW,hD,hL,hGF,hGA, aP,aW,aD,aL,aGF,aGA, btts,o15,o25,o35,cs,fts]"""
+    st = {t: [0] * 18 for t in cur_teams}
+    for d, h, a, hg, ag, *_ in rows:
+        if d < date(2026, 7, 1) or h not in st or a not in st:
+            continue
+        for t, gf, ga, o in ((h, hg, ag, 0), (a, ag, hg, 6)):
+            r = st[t]; r[o] += 1; r[o + 4] += gf; r[o + 5] += ga
+            r[o + 1 if gf > ga else o + 2 if gf == ga else o + 3] += 1
+            tot = gf + ga
+            r[12] += gf > 0 and ga > 0; r[13] += tot > 1.5; r[14] += tot > 2.5; r[15] += tot > 3.5
+            r[16] += ga == 0; r[17] += gf == 0
+    return {disp.get(t, t): v for t, v in st.items()}
+
+
+def form_for(rows, team, disp, n=10):
     games = [r for r in rows if team in (r[1], r[2])][-n:]
     out = []
     for d, h, a, hg, ag, *_ in games:
@@ -135,7 +150,7 @@ def form_for(rows, team, disp, n=6):
     return out[::-1]
 
 
-def h2h_for(rows, h, a, disp, n=6):
+def h2h_for(rows, h, a, disp, n=8):
     games = [r for r in rows if {r[1], r[2]} == {h, a}][-n:]
     return [[d.isoformat(), disp.get(x, x), disp.get(y, y), hg, ag] for d, x, y, hg, ag, *_ in games][::-1]
 
@@ -222,7 +237,8 @@ def main():
             div = 2 if tab == "CH" else 1
             leagues.append({"id": tab, "name": name, "home": round(float(model["home"]), 4), "lev": round(float(model["lev"].get(div, 0.0)), 4),
                             "rho": round(float(model["rho"]), 4), "teams": teams,
-                            "table": table_for(rows, set(cur_teams), disp), "bt": bt})
+                            "table": table_for(rows, set(cur_teams), disp),
+                            "st": stats_for(rows, set(cur_teams), disp), "bt": bt})
             print(f"{name:15} teams={len(teams):2} fixtures={len(fx):2} backtest n={bt['n']} acc={bt['acc']:.0%}")
     fixtures.sort(key=lambda f: (f["date"], f["time"] or "99", f["lg"]))
     os.makedirs(SITE, exist_ok=True)

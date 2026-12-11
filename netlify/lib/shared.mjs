@@ -57,6 +57,10 @@ export async function answer(req, text) {
     try { const code = await bookCode(r.picks.map(c => ({ eventId: c.f.eventId, ...c.x.sb })));
       await logEntry("picks", code, text, r.picks.map(c => legOf(c.f, c.x)), null, null); } catch (e) {}
   }
+  if (r.short && E.live && r.short.final.every(c => c.x.sb)) {
+    try { const code = await bookCode(r.short.final.map(c => ({ eventId: c.F.f.eventId, ...c.x.sb })));
+      await logEntry("shortlist", code, text, r.short.final.map(c => legOf(c.F.f, c.x)), null, null); } catch (e) {}
+  }
   if (!E.live) text2 += `\n\n(SportyBet odds unavailable right now, so these are model prices only${liveError ? `: ${liveError}` : ""}.)`;
   return { text: text2, live: E.live };
 }

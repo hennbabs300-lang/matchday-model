@@ -26,6 +26,7 @@ const LDN_T = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour
 
 // turn SportyBet events into engine fixtures (only teams the model knows)
 function liveFixtures(data, events) {
+  const H = {}; for (const f of data.fixtures) H[f.lg + "|" + f.h + "|" + f.a] = f;
   const M = {}; for (const l of data.leagues) M[l.id] = makeMatcher(Object.keys(l.teams));
   const out = [];
   for (const e of events) {
@@ -33,7 +34,8 @@ function liveFixtures(data, events) {
     const h = M[e.lg](e.h), a = M[e.lg](e.a); if (!h || !a || h === a) continue;
     const d = new Date(e.start);
     const o = e.odds, mk = (o["1"] && o["X"] && o["2"]) ? (() => { const i = [o["1"], o["X"], o["2"]].map(x => 1 / x.odds), t = i[0] + i[1] + i[2]; return i.map(x => x / t * 100); })() : null;
-    out.push({ lg: e.lg, date: LDN_D.format(d), time: LDN_T.format(d), start: e.start, h, a, sh: e.h, sa: e.a, eventId: e.eventId, sb: o, mk });
+    out.push({ lg: e.lg, date: LDN_D.format(d), time: LDN_T.format(d), start: e.start, h, a, sh: e.h, sa: e.a, eventId: e.eventId, sb: o, mk,
+      fh: (H[e.lg + "|" + h + "|" + a] || {}).fh, fa: (H[e.lg + "|" + h + "|" + a] || {}).fa, h2h: (H[e.lg + "|" + h + "|" + a] || {}).h2h });
   }
   return out.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time));
 }
@@ -162,6 +164,9 @@ export function parse(text, today, now = "00:00") {
   // booking code: "check code ABC123" or just "ABC123"
   const cm = text.match(/\b(?:code|booking|check|load)\b[^A-Za-z0-9]*([A-Za-z0-9]{5,8})\b/i) || text.trim().match(/^([A-Za-z0-9]{5,8})$/);
   if (cm && /\d/.test(cm[1]) && /[A-Za-z]/.test(cm[1])) { q.kind = "code"; q.code = cm[1].toUpperCase(); return q; }
+  // the 10-step weekend shortlist
+  const sl = t.match(/\b(shortlist|short list|deep analysis|full analysis|analy[sz]e (?:the )?(?:weekend|all|fixtures|everything)|weekend analysis|step by step)\b/);
+  if (sl && !q.target) { q.kind = "shortlist"; const n = t.match(/\b(\d{1,2})\b/); q.n = n ? Math.min(25, Math.max(5, parseInt(n[1]))) : 20; return q; }
   // kinds without a target
   const vs = text.match(/(?:check|analy[sz]e|predict|what about)?\s*([A-Za-z' .-]{3,}?)\s+(?:v|vs|versus|against)\.?\s+([A-Za-z' .-]{3,})/i);
   if (!q.target && vs) { q.kind = "check"; q.team = [vs[1].replace(/^(check|analy[sz]e|predict|what about)\s+/i, "").trim(), vs[2].trim()]; return q; }
@@ -245,6 +250,98 @@ export function topPicks(E, q) {
   return out.sort((a, b) => b.x.q - a.x.q).slice(0, q.n || 8);
 }
 
+// ---------- 10-step shortlist ----------
+// Factor scores are 0-100 (50 = neutral) for how strongly each factor backs a pick.
+export const WEIGHTS = { form: 0.30, venue: 0.20, h2h: 0.15, table: 0.15, goals: 0.15, avail: 0.05 };
+const sc = x => Math.round(50 + 50 * Math.tanh(0.6 * x));
+const avg = a => a.length ? a.reduce((t, v) => t + v, 0) / a.length : 0;
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00:00") - new Date(a + "T12:00:00")) / 864e5);
+function teamForm(L = []) {
+  const g = L.map(r => ({ gf: r[3], ga: r[4], pts: r[3] > r[4] ? 3 : r[3] == r[4] ? 1 : 0, v: r[2], d: r[0] }));
+  return { n: g.length, g, ppg: avg(g.map(x => x.pts)), gd: avg(g.map(x => x.gf - x.ga)), tot: avg(g.map(x => x.gf + x.ga)),
+    tot5: avg(g.slice(0, 5).map(x => x.gf + x.ga)), scored: avg(g.map(x => x.gf > 0 ? 1 : 0)), conceded: avg(g.map(x => x.ga > 0 ? 1 : 0)),
+    btts: avg(g.map(x => x.gf > 0 && x.ga > 0 ? 1 : 0)), over: L => avg(g.map(x => x.gf + x.ga > L ? 1 : 0)), last: g[0] && g[0].d };
+}
+function venue(st, home) {                     // season record at this venue
+  if (!st) return null; const o = home ? 0 : 6, P = st[o]; if (P < 2) return null;
+  return { P, ppg: (3 * st[o + 1] + st[o + 2]) / P, gf: st[o + 4] / P, ga: st[o + 5] / P };
+}
+const RESULT_SIDE = { "1": ["h", -0.25], "1X": ["h", 0.35], "2": ["a", -0.25], "X2": ["a", 0.35] };
+const SHORT_KEYS = ["1", "2", "1X", "X2", "O1.5", "O2.5", "O3.5", "U2.5", "U3.5", "BTTSY", "BTTSN"];
+
+function factorScores(F, x) {
+  const f = F.f, l = F.lg, notes = [];
+  const fH = teamForm(f.fh), fA = teamForm(f.fa);
+  const stH = l.st && l.st[f.h], stA = l.st && l.st[f.a];
+  const vH = venue(stH, true), vA = venue(stA, false);
+  const T = l.table || [], pos = t => T.findIndex(r => r[0] == t) + 1, row = t => T.find(r => r[0] == t);
+  const rH = row(f.h), rA = row(f.a);
+  const H2 = (f.h2h || []).map(r => { const hs = r[1] == f.h ? r[3] : r[4], as = r[1] == f.h ? r[4] : r[3]; return { hs, as }; });
+  const restH = fH.last ? daysBetween(fH.last, f.date) : 7, restA = fA.last ? daysBetween(fA.last, f.date) : 7;
+  const S = {};
+  const side = RESULT_SIDE[x.key];
+  if (side) {
+    const [s0, off] = side, sg = s0 == "h" ? 1 : -1;
+    const fav = s0 == "h" ? fH : fA, opp = s0 == "h" ? fA : fH;
+    S.form = sc((fav.ppg - opp.ppg) / 1.2 + (fav.gd - opp.gd) / 3 + off);
+    S.venue = vH && vA ? sc(sg * ((vH.ppg - vA.ppg) / 1.2 + ((vH.gf - vH.ga) - (vA.gf - vA.ga)) / 3) + off) : 50;
+    if (H2.length >= 2) { const w = H2.filter(r => sg * (r.hs - r.as) > 0).length, lo = H2.filter(r => sg * (r.hs - r.as) < 0).length;
+      S.h2h = sc(1.5 * (w - lo) / H2.length + off); } else { S.h2h = 50; notes.push("little head-to-head history"); }
+    if (rH && rA && rH[1] && rA[1]) { const n = T.length / 2, pd = (pos(f.a) - pos(f.h)) / n, gd = rH[7] / rH[1] - rA[7] / rA[1];
+      S.table = sc(sg * (pd + gd / 1.5) + off); } else S.table = 50;
+    S.goals = sc((fav.scored + opp.conceded - 1.4) * 2 + off / 2);
+    S.avail = sc(sg * (restH - restA) / 4);
+  } else {
+    const isB = /^BTTS/.test(x.key), dir = /^U|BTTSN/.test(x.key) ? -1 : 1, L = isB ? null : parseFloat(x.key.slice(1));
+    const rate = fm => isB ? fm.btts : fm.over(L);
+    S.form = sc(dir * (isB ? (fH.scored * fA.scored - 0.5) * 3 : (avg([fH.tot5, fA.tot5]) - L) / 1.1));
+    S.venue = vH && vA ? sc(dir * (isB ? (Math.min(vH.gf, vA.ga) + Math.min(vA.gf, vH.ga) - 2) : ((vH.gf + vH.ga + vA.gf + vA.ga) / 2 - L) / 1.1)) : 50;
+    if (H2.length >= 2) S.h2h = sc(dir * (isB ? (avg(H2.map(r => r.hs > 0 && r.as > 0 ? 1 : 0)) - 0.5) * 3 : (avg(H2.map(r => r.hs + r.as)) - L) / 1.1));
+    else { S.h2h = 50; notes.push("little head-to-head history"); }
+    if (stH && stA && stH[0] + stH[6] && stA[0] + stA[6]) { const P = t => t[0] + t[6], idx = isB ? 12 : { 1.5: 13, 2.5: 14, 3.5: 15 }[L];
+      S.table = sc(dir * ((stH[idx] / P(stH) + stA[idx] / P(stA)) / 2 - 0.5) * 3); } else S.table = 50;
+    S.goals = sc(dir * ((rate(fH) + rate(fA)) / 2 - 0.5) * 3);
+    S.avail = 50;
+  }
+  // risks for the final check
+  for (const [t, r] of [[f.h, restH], [f.a, restA]]) if (r <= 3) notes.push(`${t} played ${r} day${r == 1 ? "" : "s"} ago`);
+  if (fH.n < 5 || fA.n < 5) notes.push("small sample");
+  const n = T.length;
+  for (const t of [f.h, f.a]) { const p = pos(t); if (!p || !n) continue;
+    if (p <= 2) notes.push(`${t} chasing the title (${p}${p == 1 ? "st" : "nd"})`);
+    else if (p > n - 3) notes.push(`${t} fighting relegation`); }
+  for (const k of ["h2h", "venue", "form"]) if (S[k] < 40) notes.push(`${{ h2h: "head to head", venue: "home/away record", form: "recent form" }[k]} points the other way`);
+  const total = Object.entries(WEIGHTS).reduce((t, [k, w]) => t + w * S[k], 0);
+  return { S, total: Math.round(total), notes };
+}
+
+export function shortlist(E, q) {
+  // step 1: the weekend's fixtures (Fri-Mon), or the days asked for
+  let days = q.days;
+  if (!days) { days = []; const d0 = new Date(q.today + "T12:00:00");
+    for (let k = 0; k < 7 && days.length < 4; k++) { const z = new Date(d0); z.setDate(z.getDate() + k); if ([5, 6, 0, 1].includes(z.getDay())) days.push(z.toISOString().slice(0, 10)); else if (days.length) break; } }
+  const P = pool(E, { ...q, days });
+  // steps 2-7 per fixture, per candidate pick; keep the pick the factors back most
+  const scored = [];
+  for (const F of P) {
+    let best = null;
+    for (const x of F.list) {
+      if (!SHORT_KEYS.includes(x.key) || !x.ok || !allowed(x, { ...q, groups: null, keys: null })) continue;
+      if (x.p < 0.6) continue;
+      const odds = E.live ? x.bo : x.o; if (!odds || odds < 1.2) continue;
+      const fs = factorScores(F, x);
+      const rank = fs.total + 20 * (x.p - 0.6);
+      if (!best || rank > best.rank) best = { F, x, odds, ...fs, rank };
+    }
+    if (best) scored.push(best);
+  }
+  // step 8: narrow down  -> step 9: rank by weighted score
+  const passed = scored.filter(c => c.total >= 55).sort((a, b) => b.rank - a.rank).slice(0, 40);
+  // step 10: check against the odds and drop the bad prices
+  const final = passed.filter(c => !E.live || (c.x.v ?? 1) >= 0.93).slice(0, q.n || 20);
+  return { fixtures: P.length, candidates: scored.length, passed: passed.length, final, days };
+}
+
 const ALIAS = { "spurs": "tottenham", "man utd": "man united", "manchester united": "man united", "united": "man united", "man city": "man city", "manchester city": "man city", "city": "man city", "forest": "nott'm forest", "nottingham": "nott'm forest", "villa": "aston villa", "palace": "crystal palace", "wolves": "wolves", "brighton": "brighton", "barca": "barcelona", "real": "real madrid", "atletico": "ath madrid", "athletic": "ath bilbao", "bilbao": "ath bilbao", "sociedad": "sociedad", "betis": "betis", "bayern": "bayern munich", "dortmund": "dortmund", "leipzig": "rb leipzig", "gladbach": "m'gladbach", "frankfurt": "ein frankfurt", "koln": "fc koln", "cologne": "fc koln", "psg": "paris sg", "paris saint germain": "paris sg", "inter milan": "inter", "ac milan": "milan", "juve": "juventus", "sporting": "sp lisbon", "braga": "sp braga", "psv": "psv eindhoven", "az": "az alkmaar" };
 export function findMatch(E, a, b) {
   const s = v => { let n = norm(v).replace(/\b(fc|afc|cf|ac|sc|the)\b/g, "").trim(); return ALIAS[n] || n; };
@@ -265,6 +362,7 @@ export const HELP = `I build slips and picks from the Matchday Model. Try:
 • "top 10 picks Serie A"
 • "check Arsenal v Spurs"
 • Paste a SportyBet code to rate it
+• "shortlist" for the full 10-step weekend analysis (top 20)
 • "record" to see how the picks have done
 Prices are the model's fair odds. SportyBet will usually show a bit less.`;
 
@@ -288,6 +386,25 @@ export function reply(E, text, today, now) {
     return { text: lines.join("\n"), q, match: F };
   }
   if (q.kind == "code") return { text: "", q };
+  if (q.kind == "shortlist") {
+    const R = shortlist(E, q);
+    if (!R.final.length) return { text: "No fixtures passed the checks for those days. Try \"shortlist\" closer to the weekend.", q };
+    const lines = [`🔎 Shortlist ${R.days.map(d => new Date(d + "T12:00:00").toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })).join(", ")}`,
+      `${R.fixtures} fixtures checked → ${R.passed} passed → top ${R.final.length}`,
+      `Score = form 30 · home/away 20 · H2H 15 · table 15 · goals 15 · availability 5`, ""];
+    R.final.forEach((c, n) => {
+      const v = E.live && c.x.v != null ? (c.x.v >= 1.03 ? " ✅ value" : " ➖ fair price") : "";
+      const vs = E.live && c.x.pm != null ? ` (SportyBet thinks ${pc(c.x.pm)})` : "";
+      lines.push(`${n + 1}. ${c.F.f.h} v ${c.F.f.a} · ${when(c.F.f)} · ${c.F.lg.name}`,
+        `   ${c.x.label} @ ${fo(c.odds)} · ${pc(c.x.p)}${vs}${v}`,
+        `   ${c.total}/100 · F${c.S.form} HA${c.S.venue} H2H${c.S.h2h} T${c.S.table} G${c.S.goals} A${c.S.avail}`);
+      if (c.notes.length) lines.push(`   ⚠️ ${c.notes.slice(0, 2).join("; ")}`);
+    });
+    const allP = R.final.reduce((t, c) => t * c.x.p, 1);
+    lines.push("", `Each pick lands about ${pc(avg(R.final.map(c => c.x.p)))} of the time on average. Even the best ones lose. All ${R.final.length} together would land about ${pc(allP)}: don't put them all in one slip.`,
+      `Team news isn't in the data (injuries, suspensions). Check line-ups before you stake; availability here only uses rest days.`);
+    return { text: lines.join("\n"), q, short: R };
+  }
   if (q.kind == "picks") {
     const P = topPicks(E, q);
     if (!P.length) return { text: "No strong picks for that filter. Try another day or league.", q };

@@ -18,7 +18,13 @@ export default async (req) => {
   try {
     const text = msg.text.replace(/^\/(start|help)\b.*/, "help").replace(/@\w+/g, "");
     const r = await answer(req, text);
-    await send(msg.chat.id, r.text);
+    // Telegram caps a message at 4096 characters: split long replies on blank lines
+    const parts = []; let cur = "";
+    for (const block of r.text.split(/\n(?=\d+\. |\n)/)) {
+      if ((cur + "\n" + block).length > 3800 && cur) { parts.push(cur); cur = block; } else cur = cur ? cur + "\n" + block : block;
+    }
+    if (cur) parts.push(cur);
+    for (const p of parts) await send(msg.chat.id, p);
   } catch (e) {
     await send(msg.chat.id, "Sorry, I couldn't load today's predictions. Try again in a minute.");
   }
