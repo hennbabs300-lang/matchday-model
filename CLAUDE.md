@@ -18,6 +18,12 @@ Owner: Eniola (hennbabs300-lang). Site: https://matchday-model.netlify.app · Te
   Data for it: `fh`/`fa` last 10, `h2h` last 8, per-league `st` (home/away splits, BTTS/over rates) from build.py.
 - Scorecard: every slip/picks reply is booked as a SportyBet code and logged (Blobs store "picks"); graded on view at /api/record.
 
+## Hosting
+- Netlify (original, out of free credits until Jan 2027) and Vercel (Hobby, from 12 Dec 2026). Same code: Vercel entry
+  points in `api/*.mjs` wrap `netlify/functions/*.mjs`; storage goes through `netlify/lib/store.mjs` (Netlify Blobs by
+  default, Vercel Blob via `vercel-store.mjs` when BLOB_READ_WRITE_TOKEN is set; odds cache is in-memory on Vercel).
+  The Telegram webhook points at whichever host last ran /api/setup.
+
 ## Model
 Dixon-Coles Poisson, time-decay half-life 180d, per-(season, division) goal level, ridge 2.0. Chosen by backtest
 (model/exp.py): 1X2 log loss 0.992, O2.5 log loss 0.682 on 615 games Oct–Dec 2026. Re-run exp.py before changing it.

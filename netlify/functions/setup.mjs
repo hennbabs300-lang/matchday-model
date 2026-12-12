@@ -2,11 +2,11 @@
 // Uses TELEGRAM_BOT_TOKEN and TELEGRAM_SECRET from Netlify; never shows them.
 export default async (req) => {
   const token = process.env.TELEGRAM_BOT_TOKEN, secret = process.env.TELEGRAM_SECRET;
-  const site = process.env.URL || new URL(req.url).origin;
+  const site = new URL(req.url).origin;   // the address this page was opened on (Netlify or Vercel)
   const page = (title, body, ok) => new Response(`<!DOCTYPE html><meta name="viewport" content="width=device-width,initial-scale=1"><title>CT Tips setup</title>
 <body style="font:17px/1.5 system-ui;max-width:560px;margin:40px auto;padding:0 16px"><h1 style="color:${ok ? "#15803d" : "#d71920"}">${title}</h1>${body}</body>`, { headers: { "content-type": "text/html; charset=utf-8" } });
-  if (!token) return page("Bot token missing", "<p>Add a key called <b>TELEGRAM_BOT_TOKEN</b> in Netlify (Manage → Keys and secrets), redeploy, then open this page again.</p>");
-  if (!secret) return page("Secret missing", "<p>Add a key called <b>TELEGRAM_SECRET</b> in Netlify (Manage → Keys and secrets), redeploy, then open this page again.</p>");
+  if (!token) return page("Bot token missing", "<p>Add a key called <b>TELEGRAM_BOT_TOKEN</b> in your host's environment variables (Netlify: Manage → Keys and secrets · Vercel: Settings → Environment Variables), redeploy, then open this page again.</p>");
+  if (!secret) return page("Secret missing", "<p>Add a key called <b>TELEGRAM_SECRET</b> in your host's environment variables (Netlify: Manage → Keys and secrets · Vercel: Settings → Environment Variables), redeploy, then open this page again.</p>");
   if (!/^[A-Za-z0-9_-]{1,256}$/.test(secret)) return page("Secret has odd characters", "<p>TELEGRAM_SECRET can only use letters, numbers, _ and -. Change it, redeploy, and open this page again.</p>");
   const api = m => `https://api.telegram.org/bot${token}/${m}`;
   if (new URL(req.url).searchParams.has("check")) {

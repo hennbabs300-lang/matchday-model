@@ -1,14 +1,12 @@
 // Scorecard: log every slip / pick list the bot sends, grade them from SportyBet results.
-// Storage: Netlify Blobs (store "picks"). Each entry is keyed by time + booking code.
-import { getStore } from "@netlify/blobs";
+// Storage: store.mjs (Netlify Blobs or Vercel Blob), namespace "picks". Each entry is keyed by time + booking code.
+import { store } from "./store.mjs";
 import { loadRaw } from "./sporty.mjs";
-
-const store = () => getStore("picks");
 
 export async function logEntry(kind, code, query, legs, totalOdds, p) {
   if (!code) return;
   const ts = Date.now();
-  await store().setJSON(`e/${ts}-${code}`, {
+  await (await store()).set("picks", `e/${ts}-${code}`, {
     kind, code, query, ts, totalOdds, p,
     legs: legs.map(l => ({ eventId: l.eventId, key: l.key, label: l.label, h: l.h, a: l.a, lg: l.lg, odds: l.odds, p: l.p, start: l.start })),
     graded: false,
@@ -35,10 +33,10 @@ export function settle(key, hg, ag) {
 
 // grade every entry whose games should be over (start + 2h30)
 export async function gradeAll() {
-  const s = store(); const { blobs } = await s.list({ prefix: "e/" });
+  const s = await store();
   const entries = [];
-  for (const b of blobs) {
-    const e = await s.get(b.key, { type: "json" }); if (!e) continue;
+  for (const b of await s.all("picks", "e/")) {
+    const e = b.value;
     if (!e.graded && e.legs.every(l => Date.now() > l.start + 150 * 60 * 1000)) {
       try {
         const raw = await loadRaw(e.code);
@@ -51,7 +49,7 @@ export async function gradeAll() {
           l.score = sc; l.result = settle(l.key, sc[0], sc[1]) || "unknown";
         }
         if (done) { e.graded = true; e.won = e.legs.every(l => l.result == "won" || l.result == "void"); }
-        await s.setJSON(b.key, e);
+        await s.set("picks", b.key, e);
       } catch (err) { /* code may have expired; leave for next time */ }
     }
     entries.push(e);
