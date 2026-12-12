@@ -163,7 +163,10 @@ export function parse(text, today, now = "00:00") {
   if (ds.length) q.days = [...new Set(ds)];
   // booking code: "check code ABC123" or just "ABC123"
   const cm = text.match(/\b(?:code|booking|check|load)\b[^A-Za-z0-9]*([A-Za-z0-9]{5,8})\b/i) || text.trim().match(/^([A-Za-z0-9]{5,8})$/);
-  if (cm && /\d/.test(cm[1]) && /[A-Za-z]/.test(cm[1])) { q.kind = "code"; q.code = cm[1].toUpperCase(); return q; }
+  if (cm && /\d/.test(cm[1]) && /[A-Za-z]/.test(cm[1])) { q.kind = q.target ? "editcode" : "code"; q.code = cm[1].toUpperCase(); return q; }
+  // "edit UNAA4G to 29 odds" / "UNAA4G 29 odds": a code anywhere plus a target
+  const em = q.target && text.match(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])([A-Za-z0-9]{5,8})\b/);
+  if (em && !/^\d+(odds?|x)$/i.test(em[1])) { q.kind = "editcode"; q.code = em[1].toUpperCase(); return q; }
   // the 10-step weekend shortlist
   const sl = t.match(/\b(shortlist|short list|deep analysis|full analysis|analy[sz]e (?:the )?(?:weekend|all|fixtures|everything)|weekend analysis|step by step)\b/);
   if (sl && !q.target) { q.kind = "shortlist"; const n = t.match(/\b(\d{1,2})\b/); q.n = n ? Math.min(25, Math.max(5, parseInt(n[1]))) : 20; return q; }
@@ -200,6 +203,7 @@ export function buildSlip(E, q) {
   const cands = [];
   for (const F of P) for (const x of F.list) {
     if (!x.ok || !allowed(x, q)) continue;
+    if (q.excludeIds && q.excludeIds.includes(F.f.eventId)) continue;
     if (E.live) { if (!x.sb || x.p < 0.45 || x.bo < 1.15 || x.v < 0.93) continue; cands.push({ F, x: { ...x, o: x.bo } }); continue; }
     if (x.p < 0.45 || x.o < 1.2) continue;
     cands.push({ F, x });
@@ -362,6 +366,7 @@ export const HELP = `I build slips and picks from the Matchday Model. Try:
 • "top 10 picks Serie A"
 • "check Arsenal v Spurs"
 • Paste a SportyBet code to rate it
+• "UNAA4G 29 odds" to edit a code up/down to 29 odds
 • "shortlist" for the full 10-step weekend analysis (top 20)
 • "record" to see how the picks have done
 Prices are the model's fair odds. SportyBet will usually show a bit less.`;
@@ -419,6 +424,45 @@ export function reply(E, text, today, now) {
   const warn = S.odds >= 30 ? `\n⚠️ Big odds = long shot. Stake only what you'd happily lose.` : "";
   const foot = E.live ? `Odds are SportyBet's live prices. % blends the model with SportyBet's own prices.${warn}` : `Fair odds from the model. SportyBet will usually pay a little less.${warn}`;
   return { text: [head, ...body, "", foot].join("\n"), q, slip: S };
+}
+
+// edit a loaded code towards a target: keep good legs, drop started/poor ones, top up with model picks
+export function editCode(E, loaded, q) {
+  const T = q.target, byId = {}; for (const F of E.fx) if (F.f.eventId) byId[F.f.eventId] = F;
+  const kept = [], dropped = [];
+  for (const l of loaded.legs) {
+    const started = /ended|live|started|progress|half/i.test(l.status || "") && !/not start/i.test(l.status || "");
+    if (started) { dropped.push({ l, why: "already started" }); continue; }
+    const F = byId[l.eventId], x = F && l.key ? F.list.find(s => s.key == l.key) : null;
+    if (x) { const v = x.p * l.odds;
+      if (v < 0.93) { dropped.push({ l, why: `model ${pc(x.p)}, worth ${fo(1 / x.p)} not ${fo(l.odds)}` }); continue; }
+      kept.push({ l, p: x.p, rated: true, q: x.p + 0.6 * (v - 1) });
+    } else kept.push({ l, p: 0.93 / l.odds, rated: false, q: 0.93 / l.odds - 0.1 });   // unrated: assume bookie price minus margin
+  }
+  // too much odds already: drop the weakest kept legs
+  kept.sort((a, b) => b.q - a.q);
+  let ko = kept.reduce((t, k) => t * k.l.odds, 1);
+  while (kept.length && ko > T * 1.3) { const k = kept.pop(); ko /= k.l.odds; dropped.push({ l: k.l, why: "too much odds for your target" }); }
+  let added = [], note = "";
+  const R = T / ko;
+  if (R >= 1.15) {
+    const S = buildSlip(E, { ...q, kind: "slip", target: R, legs: null, excludeIds: [...kept.map(k => k.l.eventId), ...loaded.legs.map(l => l.eventId)] });
+    if (S.error) note = `Couldn't top up to ${fo(T)} from the remaining games (${S.error})`; else added = S.legs;
+  }
+  const odds = ko * added.reduce((t, a) => t * a.x.o, 1);
+  const p = kept.reduce((t, k) => t * k.p, 1) * added.reduce((t, a) => t * a.x.p, 1);
+  return { kept, dropped, added, odds, p, note, unrated: kept.filter(k => !k.rated).length };
+}
+export function editText(E, loaded, R, T) {
+  const lines = [`✏️ Code ${loaded.code} → aiming for ${fo(T)} odds`, ""];
+  if (R.kept.length) { lines.push(`Kept ${R.kept.length}:`); R.kept.forEach(k => lines.push(`• ${k.l.h} v ${k.l.a}: ${k.l.outcome}${k.l.specifier ? " " + k.l.specifier.replace("total=", "") : ""} @ ${fo(k.l.odds)}${k.rated ? ` · ${pc(k.p)}` : " · not rated"}`)); }
+  if (R.dropped.length) { lines.push("", `Removed ${R.dropped.length}:`); R.dropped.forEach(d => lines.push(`• ${d.l.h} v ${d.l.a}: ${d.l.outcome} @ ${fo(d.l.odds)} (${d.why})`)); }
+  if (R.added.length) { lines.push("", `Added ${R.added.length}:`); R.added.forEach(a => lines.push(`• ${a.f.h} v ${a.f.a} (${when(a.f)}): ${a.x.label} @ ${fo(a.x.o)} · ${pc(a.x.p)}`)); }
+  if (R.note) lines.push("", R.note);
+  lines.push("", `New total ${fo(R.odds)} odds · ${R.kept.length + R.added.length} games · lands about 1 in ${Math.max(1, Math.round(1 / R.p))} (${pc(R.p)})`);
+  if (R.unrated) lines.push(`${R.unrated} kept leg${R.unrated > 1 ? "s are" : " is"} a market or league the model doesn't cover, so its chance is a guess from SportyBet's price.`);
+  if (R.odds >= 30) lines.push("⚠️ Big odds = long shot. Stake only what you'd happily lose.");
+  return lines.join("\n");
 }
 
 // rate a loaded SportyBet booking code against the model

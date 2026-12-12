@@ -70,7 +70,7 @@ export async function loadCode(code) {
     const lg = TOURNAMENTS[(e.sport?.category?.tournament?.id || "").split(":")[2]] || null;
     for (const m of e.markets || []) for (const o of m.outcomes || []) {
       legs.push({ eventId: e.eventId, lg, h: e.homeTeamName, a: e.awayTeamName, start: e.estimateStartTime, status: e.matchStatus,
-        market: m.desc, specifier: m.specifier || null, outcome: o.desc, odds: parseFloat(o.odds), key: outcomeKey(m.id, m.specifier, o.desc) });
+        market: m.desc, specifier: m.specifier || null, outcome: o.desc, odds: parseFloat(o.odds), key: outcomeKey(m.id, m.specifier, o.desc), marketId: m.id, outcomeId: o.id });
     }
   }
   return { code: d.shareCode, legs, unavailable: (d.unavailableOutcomes || []).length };

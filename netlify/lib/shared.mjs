@@ -1,4 +1,4 @@
-import { prepare, reply, rateCode } from "../../public/engine.mjs";
+import { prepare, reply, rateCode, editCode, editText } from "../../public/engine.mjs";
 import { upcoming, loadCode, bookCode } from "./sporty.mjs";
 import { logEntry, gradeAll, summarise, recordText } from "./record.mjs";
 import { store } from "./store.mjs";
@@ -46,6 +46,23 @@ export async function answer(req, text) {
   if (r.q.kind === "code") {
     try { return { text: rateCode(E, await loadCode(r.q.code)), live: E.live }; }
     catch (e) { return { text: `Couldn't load code ${r.q.code} from SportyBet (${e.message}). Check the code and try again.`, live: E.live }; }
+  }
+  if (r.q.kind === "editcode") {
+    let loaded; try { loaded = await loadCode(r.q.code); }
+    catch (e) { return { text: `Couldn't load code ${r.q.code} from SportyBet (${e.message}). Check the code and try again.`, live: E.live }; }
+    if (!E.live) return { text: "SportyBet odds are unavailable right now, so I can't rebuild the code. Try again in a few minutes.", live: false };
+    const R = editCode(E, loaded, r.q);
+    let t = editText(E, loaded, R, r.q.target);
+    const sels = [...R.kept.map(k => ({ eventId: k.l.eventId, marketId: k.l.marketId, specifier: k.l.specifier, outcomeId: k.l.outcomeId })),
+                  ...R.added.map(a => ({ eventId: a.f.eventId, ...a.x.sb }))];
+    if (sels.length) {
+      try { const code = await bookCode(sels);
+        t += `\n\n📋 New SportyBet booking code: ${code}\nLoad it on SportyBet → Betslip → Booking Code. Check the odds before you stake.`;
+        await logEntry("slip", code, text, [...R.kept.filter(k => k.l.key).map(k => ({ eventId: k.l.eventId, key: k.l.key, label: k.l.outcome, h: k.l.h, a: k.l.a, lg: k.l.lg, odds: k.l.odds, p: k.p, start: k.l.start })),
+          ...R.added.map(a => legOf(a.f, a.x))], R.odds, R.p).catch(() => {});
+      } catch (e) { t += `\n\n(Couldn't create the new code: ${e.message})`; }
+    }
+    return { text: t, live: true };
   }
   let text2 = r.text;
   if (r.slip && E.live) {
