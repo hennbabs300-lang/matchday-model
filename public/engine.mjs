@@ -163,6 +163,14 @@ export function parse(text, today, now = "00:00") {
   if (ds.length) q.days = [...new Set(ds)];
   // booking code: "check code ABC123" or just "ABC123"
   const cm = text.match(/\b(?:code|booking|check|load)\b[^A-Za-z0-9]*([A-Za-z0-9]{5,8})\b/i) || text.trim().match(/^([A-Za-z0-9]{5,8})$/);
+  // split a code: "first 8 UNAA4G", "UNAA4G last 5", "split UNAA4G into 3"
+  const sp = t.match(/\b(first|earliest|last|latest)\s+(\d{1,2})\b/), into = t.match(/\bsplit\b/) && (t.match(/\binto\s+(\d{1,2})\b/) || t.match(/\b(\d{1,2})\s*(?:parts?|codes?|slips?|ways?)\b/));
+  if ((sp || /\bsplit\b/.test(t)) && !q.target) {
+    const sc2 = text.match(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])([A-Za-z0-9]{5,8})\b/);
+    if (sc2) { q.kind = "splitcode"; q.code = sc2[1].toUpperCase();
+      if (sp) { q.take = /first|earliest/.test(sp[1]) ? "first" : "last"; q.n = parseInt(sp[2]); } else q.parts = into ? Math.max(2, Math.min(10, parseInt(into[1]))) : 2;
+      return q; }
+  }
   if (cm && /\d/.test(cm[1]) && /[A-Za-z]/.test(cm[1])) { q.kind = q.target ? "editcode" : "code"; q.code = cm[1].toUpperCase(); return q; }
   // "edit UNAA4G to 29 odds" / "UNAA4G 29 odds": a code anywhere plus a target
   const em = q.target && text.match(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])([A-Za-z0-9]{5,8})\b/);
@@ -367,6 +375,7 @@ export const HELP = `I build slips and picks from the Matchday Model. Try:
 • "check Arsenal v Spurs"
 • Paste a SportyBet code to rate it
 • "UNAA4G 29 odds" to edit a code up/down to 29 odds
+• "first 8 UNAA4G" / "split UNAA4G into 3" to split a code by kick-off
 • "shortlist" for the full 10-step weekend analysis (top 20)
 • "record" to see how the picks have done
 Prices are the model's fair odds. SportyBet will usually show a bit less.`;
@@ -463,6 +472,26 @@ export function editText(E, loaded, R, T) {
   if (R.unrated) lines.push(`${R.unrated} kept leg${R.unrated > 1 ? "s are" : " is"} a market or league the model doesn't cover, so its chance is a guess from SportyBet's price.`);
   if (R.odds >= 30) lines.push("⚠️ Big odds = long shot. Stake only what you'd happily lose.");
   return lines.join("\n");
+}
+
+// split a loaded code by kick-off time (games already started are left out)
+export function splitCode(loaded, q) {
+  const now = Date.now(), byGame = {};
+  for (const l of loaded.legs) (byGame[l.eventId] = byGame[l.eventId] || []).push(l);
+  const games = Object.values(byGame).sort((a, b) => (a[0].start || 0) - (b[0].start || 0));
+  const live = games.filter(g => !(g[0].start && g[0].start < now) && !(/ended|live|progress|half/i.test(g[0].status || "") && !/not start/i.test(g[0].status || "")));
+  const skipped = games.length - live.length;
+  let parts;
+  if (q.take) parts = [q.take == "first" ? live.slice(0, q.n) : live.slice(-q.n)];
+  else { const k = Math.min(q.parts, live.length), size = Math.ceil(live.length / k); parts = []; for (let i = 0; i < live.length; i += size) parts.push(live.slice(i, i + size)); }
+  return { parts: parts.filter(p => p.length).map(p => ({ games: p, legs: p.flat(), odds: p.flat().reduce((t, l) => t * (l.odds || 1), 1) })), skipped, total: games.length };
+}
+export function splitText(loaded, S, q) {
+  const tm = ms => ms ? new Date(ms).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const lines = [`✂️ Code ${loaded.code}: ${S.total} games` + (q.take ? ` → ${q.take} ${q.n} by kick-off` : ` → ${S.parts.length} codes by kick-off`)];
+  if (S.skipped) lines.push(`${S.skipped} game${S.skipped > 1 ? "s have" : " has"} already started and ${S.skipped > 1 ? "were" : "was"} left out.`);
+  if (q.take && S.parts[0] && S.parts[0].games.length < q.n) lines.push(`Only ${S.parts[0].games.length} games left to take.`);
+  return lines;
 }
 
 // rate a loaded SportyBet booking code against the model

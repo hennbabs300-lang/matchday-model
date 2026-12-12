@@ -1,4 +1,4 @@
-import { prepare, reply, rateCode, editCode, editText } from "../../public/engine.mjs";
+import { fo, prepare, reply, rateCode, editCode, editText, splitCode, splitText } from "../../public/engine.mjs";
 import { upcoming, loadCode, bookCode } from "./sporty.mjs";
 import { logEntry, gradeAll, summarise, recordText } from "./record.mjs";
 import { store } from "./store.mjs";
@@ -46,6 +46,21 @@ export async function answer(req, text) {
   if (r.q.kind === "code") {
     try { return { text: rateCode(E, await loadCode(r.q.code)), live: E.live }; }
     catch (e) { return { text: `Couldn't load code ${r.q.code} from SportyBet (${e.message}). Check the code and try again.`, live: E.live }; }
+  }
+  if (r.q.kind === "splitcode") {
+    let loaded; try { loaded = await loadCode(r.q.code); }
+    catch (e) { return { text: `Couldn't load code ${r.q.code} from SportyBet (${e.message}). Check the code and try again.`, live: E.live }; }
+    const S = splitCode(loaded, r.q), lines = splitText(loaded, S, r.q);
+    const tm = ms => ms ? new Date(ms).toLocaleString("en-GB", { timeZone: "Europe/London", weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    if (!S.parts.length) return { text: lines.concat("No games left to split.").join("\n"), live: E.live };
+    for (const [i, P] of S.parts.entries()) {
+      let code = null;
+      try { code = await bookCode(P.legs.map(l => ({ eventId: l.eventId, marketId: l.marketId, specifier: l.specifier, outcomeId: l.outcomeId }))); } catch (e) {}
+      lines.push("", `${S.parts.length > 1 ? `Part ${i + 1}` : "New code"}: ${code ? `📋 ${code}` : "(couldn't book)"} · ${P.games.length} games · ${fo(P.odds)} odds · ${tm(P.games[0][0].start)} → ${tm(P.games[P.games.length - 1][0].start)}`);
+      for (const g of P.games) lines.push(`• ${tm(g[0].start)} ${g[0].h} v ${g[0].a}: ${g.map(l => `${l.outcome}${l.specifier ? " " + l.specifier.replace("total=", "") : ""} @ ${fo(l.odds)}`).join(", ")}`);
+    }
+    lines.push("", "Load the new code on SportyBet → Betslip → Booking Code. Your original code isn't changed.");
+    return { text: lines.join("\n"), live: E.live };
   }
   if (r.q.kind === "editcode") {
     let loaded; try { loaded = await loadCode(r.q.code); }
