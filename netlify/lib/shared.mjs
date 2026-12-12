@@ -15,7 +15,9 @@ export function nowLondon() {
 async function load(req) {
   if (!data || Date.now() - dataAt > 30 * 60 * 1000) {
     const base = process.env.URL || new URL(req.url).origin;
-    const r = await fetch(`${base}/data.json`);
+    // GitHub copy first: the daily action commits there and no Netlify deploy is needed
+    let r = await fetch("https://raw.githubusercontent.com/hennbabs300-lang/matchday-model/main/public/data.json").catch(() => null);
+    if (!r || !r.ok) r = await fetch(`${base}/data.json`);
     if (!r.ok) throw new Error("data.json not reachable");
     data = await r.json(); dataAt = Date.now();
   }

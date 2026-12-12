@@ -5,7 +5,8 @@ Owner: Eniola (hennbabs300-lang). Site: https://matchday-model.netlify.app · Te
 ## How data flows
 - `.github/workflows/daily-update.yml` runs daily (and on demand): `node scripts/update.mjs` pulls finished results and
   upcoming fixtures for 8 leagues from SportyBet (unofficial endpoints, see `netlify/lib/sporty.mjs`), then
-  `python model/build.py` refits the model (model/model2.py) and writes `public/data.json`. Netlify redeploys on push.
+  `python model/build.py` refits the model (model/model2.py) and writes `public/data.json`. The site and bot read data.json from raw.githubusercontent.com, and netlify.toml `ignore`
+  skips deploys for data-only commits (Netlify free credits ran out in Dec 2026 from daily deploys).
 - History: openfootball (cloned in the workflow) + `model/fd/*.csv` (football-data, Oct–Dec 2026) + `model/sb_results.csv`.
 - Team names: SportyBet → site names via `public/teams.mjs` (ALIAS). update.mjs prints UNMATCHED names; add them there.
 - Live bot: `netlify/functions/{ask,telegram}.mjs` → `netlify/lib/shared.mjs`. Live odds cached 10 min in Netlify Blobs.
